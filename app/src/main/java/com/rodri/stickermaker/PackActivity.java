@@ -60,9 +60,7 @@ public class PackActivity extends Activity {
 
     private void render() {
         info.setText((pack.animated ? "Pack animado" : "Pack estático") + " · "
-                + pack.stickers.size() + "/" + StickerStore.MAX_STICKERS + " stickers"
-                + (pack.stickers.size() < StickerStore.MIN_STICKERS
-                ? " (faltan " + (StickerStore.MIN_STICKERS - pack.stickers.size()) + " para poder agregarlo)" : ""));
+                + pack.stickers.size() + "/" + StickerStore.MAX_STICKERS + " stickers");
         grid.removeAllViews();
         LinearLayout row = null;
         int size = Ui.dp(this, 104);
@@ -147,8 +145,8 @@ public class PackActivity extends Activity {
     }
 
     private void addToWhatsApp() {
-        if (pack.stickers.size() < StickerStore.MIN_STICKERS) {
-            Ui.toast(this, "Necesitás al menos 3 stickers en el pack.");
+        if (pack.stickers.isEmpty()) {
+            Ui.toast(this, "Agregá al menos un sticker al pack.");
             return;
         }
         String target = null;

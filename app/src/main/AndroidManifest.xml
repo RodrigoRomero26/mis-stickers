@@ -26,7 +26,6 @@
         <activity
             android:name=".EditorActivity"
             android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".SoundPrepActivity" />
 
         <!-- WhatsApp lee los packs desde acá -->
         <provider

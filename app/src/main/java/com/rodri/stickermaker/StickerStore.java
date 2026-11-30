@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
 
 /** Guarda los packs en la memoria interna: files/packs/<id>/pack.json + archivos de stickers. */
 public final class StickerStore {
-    public static final int MIN_STICKERS = 3;
+    /** Mínimo que pide WhatsApp; si el pack tiene menos, el proveedor repite stickers. */
+    public static final int WHATSAPP_MIN = 3;
     public static final int MAX_STICKERS = 30;
     public static final String TRAY_FILE = "tray.png";
     private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9_.-]+");

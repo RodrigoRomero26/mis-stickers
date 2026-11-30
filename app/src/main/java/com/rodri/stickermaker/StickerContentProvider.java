@@ -22,6 +22,10 @@ public class StickerContentProvider extends ContentProvider {
     private static final int STICKERS = 3;
     private static final int STICKER_ASSET = 4;
 
+    // WhatsApp exige 3 stickers por pack: si hay menos, se repiten con estos alias.
+    private static final String REPEAT_PREFIX = "rep";
+    private static final java.util.regex.Pattern REPEAT = java.util.regex.Pattern.compile("^rep\\d+_");
+
     private final UriMatcher matcher = new UriMatcher(UriMatcher.NO_MATCH);
     private String authority;
 
@@ -82,10 +86,14 @@ public class StickerContentProvider extends ContentProvider {
     private Cursor stickersCursor(Uri uri, StickerStore.Pack p) {
         MatrixCursor c = new MatrixCursor(new String[]{
                 "sticker_file_name", "sticker_emoji", "sticker_accessibility_text"});
-        if (p != null) {
-            for (StickerStore.Sticker s : p.stickers) {
+        if (p != null && !p.stickers.isEmpty()) {
+            int total = Math.max(p.stickers.size(), StickerStore.WHATSAPP_MIN);
+            for (int i = 0; i < total; i++) {
+                StickerStore.Sticker s = p.stickers.get(i % p.stickers.size());
+                int round = i / p.stickers.size();
+                String name = round == 0 ? s.file : REPEAT_PREFIX + round + "_" + s.file;
                 String label = TextUtils.isEmpty(s.label) ? "Sticker" : s.label;
-                c.addRow(new Object[]{s.file, TextUtils.join(",", s.emojis), label});
+                c.addRow(new Object[]{name, TextUtils.join(",", s.emojis), label});
             }
         }
         c.setNotificationUri(getContext().getContentResolver(), uri);
@@ -100,7 +108,7 @@ public class StickerContentProvider extends ContentProvider {
         String id = seg.get(1);
         String name = seg.get(2);
         if (!StickerStore.isSafeName(id) || !StickerStore.isSafeName(name)) throw new FileNotFoundException(uri.toString());
-        File f = new File(StickerStore.dir(getContext(), id), name);
+        File f = new File(StickerStore.dir(getContext(), id), REPEAT.matcher(name).replaceFirst(""));
         if (!f.isFile()) throw new FileNotFoundException(uri.toString());
         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
         return new AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH);

@@ -22,8 +22,6 @@ public class MainActivity extends Activity {
 
         col.addView(Ui.button(this, "➕  Nuevo pack de stickers estáticos", v -> newPack(false)));
         col.addView(Ui.button(this, "🎞️  Nuevo pack de stickers animados", v -> newPack(true)));
-        col.addView(Ui.button(this, "🔊  Preparar sticker con sonido",
-                v -> startActivity(new Intent(this, SoundPrepActivity.class))));
 
         col.addView(Ui.text(this, "Tus packs", 20, true));
         listBox = new LinearLayout(this);
@@ -31,7 +29,7 @@ public class MainActivity extends Activity {
         col.addView(listBox, Ui.wide(this, 4));
 
         TextView hint = Ui.text(this,
-                "Cada pack necesita entre 3 y 30 stickers. Un pack es todo estático o todo animado (regla de WhatsApp). "
+                "Cada pack puede tener de 1 a 30 stickers. Un pack es todo estático o todo animado (regla de WhatsApp). "
                         + "Mantené apretado un pack para borrarlo.", 13, false);
         hint.setAlpha(0.7f);
         col.addView(hint);
