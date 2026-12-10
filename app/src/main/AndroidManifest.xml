@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Para descargar GIFs/videos de X/Twitter -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Necesario en Android 11+ para detectar y abrir WhatsApp -->
     <queries>
         <package android:name="com.whatsapp" />
@@ -23,6 +26,18 @@
         </activity>
 
         <activity android:name=".PackActivity" />
+
+        <!-- "Compartir → Mis Stickers" desde la app de X -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Hacer sticker">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".EditorActivity"
             android:windowSoftInputMode="adjustResize" />

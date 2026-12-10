@@ -18,7 +18,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Clave de firma fija (si está configurada)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ks.jks" >> "$GITHUB_ENV"
+            echo "Firmando con la clave fija"
+          else
+            echo "Sin clave fija: se firma con la clave de debug"
+          fi
+
       - name: Compilar
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
@@ -35,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.1-build${{ github.run_number }}"
+          TAG="v1.2-build${{ github.run_number }}"
           gh release create "$TAG" MisStickers.apk \
             --title "Mis Stickers (build ${{ github.run_number }})" \
             --notes "APK listo para instalar. Requiere Android 10+." \

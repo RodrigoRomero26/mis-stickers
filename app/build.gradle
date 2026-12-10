@@ -10,15 +10,28 @@ android {
         applicationId 'com.rodri.stickermaker'
         minSdk 29
         targetSdk 34
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
+    }
+
+    // Si el repo tiene los secretos KEYSTORE_B64 y KEYSTORE_PASSWORD, se firma siempre con la misma
+    // clave y las actualizaciones se instalan encima. Si no, se usa la clave de debug del servidor.
+    def fixedKeystore = System.getenv("KEYSTORE_FILE")
+    signingConfigs {
+        if (fixedKeystore) {
+            fixed {
+                storeFile file(fixedKeystore)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS") ?: "misstickers"
+                keyPassword System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // Uso personal: se firma con la clave de debug para poder instalarla directo.
-            signingConfig signingConfigs.debug
+            signingConfig fixedKeystore ? signingConfigs.fixed : signingConfigs.debug
         }
     }
 

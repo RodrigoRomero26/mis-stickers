@@ -35,6 +35,7 @@ public class PackActivity extends Activity {
         info = Ui.text(this, "", 15, false);
         col.addView(info);
         col.addView(Ui.button(this, "➕  Agregar sticker", v -> pick()));
+        col.addView(Ui.button(this, "🔗  Desde un link de X/Twitter", v -> askXLink()));
         col.addView(Ui.button(this, "📲  Agregar a WhatsApp", v -> addToWhatsApp()));
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -106,6 +107,61 @@ public class PackActivity extends Activity {
                 row.addView(new android.view.View(this), new LinearLayout.LayoutParams(0, size, 1f));
             }
         }
+    }
+
+    private void askXLink() {
+        if (pack.stickers.size() >= StickerStore.MAX_STICKERS) {
+            Ui.toast(this, "El pack ya tiene 30 stickers. Creá otro pack.");
+            return;
+        }
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint("https://x.com/usuario/status/…");
+        et.setSingleLine(true);
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+            CharSequence clip = cm.getPrimaryClip().getItemAt(0).getText();
+            if (XImporter.looksLikeLink(clip)) et.setText(XImporter.firstUrl(clip.toString()));
+        }
+        LinearLayout box = new LinearLayout(this);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(et, Ui.wide(this, 0));
+        new AlertDialog.Builder(this)
+                .setTitle("Pegá el link del post")
+                .setMessage(pack.animated ? "Sirve con GIFs y videos de posts públicos." : "Sirve con fotos (o un cuadro de un GIF/video) de posts públicos.")
+                .setView(box)
+                .setPositiveButton("Importar", (d, w) -> importFromX(et.getText().toString()))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void importFromX(String text) {
+        final String link = XImporter.firstUrl(text);
+        final AlertDialog wait = new AlertDialog.Builder(this)
+                .setMessage("Buscando el post…").setCancelable(false).show();
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        final boolean animated = pack.animated;
+        new Thread(() -> {
+            try {
+                java.util.List<XImporter.Media> media = XImporter.resolve(link);
+                XImporter.Media m = XImporter.pick(media, animated);
+                if (m == null && !animated) m = XImporter.pick(media, true); // pack estático: un cuadro del video
+                if (m == null) throw new IOException("Ese post no tiene GIFs ni videos. Para fotos usá un pack estático.");
+                final XImporter.Media chosen = m;
+                main.post(() -> wait.setMessage("Descargando…"));
+                File f = XImporter.download(this, chosen);
+                main.post(() -> {
+                    wait.dismiss();
+                    if (!isFinishing()) startActivity(EditorActivity.forFile(this, packId, f, chosen.mime()));
+                });
+            } catch (IOException e) {
+                main.post(() -> {
+                    wait.dismiss();
+                    if (!isFinishing()) new AlertDialog.Builder(this).setTitle("No se pudo importar")
+                            .setMessage(e.getMessage()).setPositiveButton("OK", null).show();
+                });
+            }
+        }).start();
     }
 
     private void pick() {

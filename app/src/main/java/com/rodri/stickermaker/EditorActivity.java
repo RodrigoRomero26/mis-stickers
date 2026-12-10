@@ -28,6 +28,15 @@ import java.util.concurrent.Executors;
 public class EditorActivity extends Activity {
     public static final String EXTRA_PACK = "pack";
     public static final String EXTRA_MIME = "mime";
+    public static final String EXTRA_FILE = "file";
+
+    /** Abre el editor con un archivo descargado (por ejemplo, desde X) que está en la caché de la app. */
+    public static android.content.Intent forFile(android.content.Context c, String packId, java.io.File f, String mime) {
+        return new android.content.Intent(c, EditorActivity.class)
+                .putExtra(EXTRA_PACK, packId)
+                .putExtra(EXTRA_FILE, f.getAbsolutePath())
+                .putExtra(EXTRA_MIME, mime);
+    }
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -60,6 +69,14 @@ public class EditorActivity extends Activity {
         super.onCreate(savedInstanceState);
         pack = StickerStore.load(this, getIntent().getStringExtra(EXTRA_PACK));
         uri = getIntent().getData();
+        String path = getIntent().getStringExtra(EXTRA_FILE);
+        if (path != null) {
+            java.io.File f = new java.io.File(path);
+            // Solo se aceptan archivos propios de la caché de la app
+            if (f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath() + "/") && f.isFile()) {
+                uri = Uri.fromFile(f);
+            }
+        }
         mime = getIntent().getStringExtra(EXTRA_MIME);
         if (pack == null || uri == null) {
             finish();
@@ -148,7 +165,14 @@ public class EditorActivity extends Activity {
                 durationMs = source.durationMs();
                 main.post(this::setupTime);
             } else {
-                staticSource = StickerRenderer.decode(this, uri, 1024);
+                if (mime != null && mime.startsWith("video/")) {
+                    // Pack estático con un video/GIF: se usa un cuadro del medio
+                    try (FrameSource fs = FrameSource.open(this, uri, mime)) {
+                        staticSource = fs.frameAt(Math.min(500, fs.durationMs() / 2));
+                    }
+                } else {
+                    staticSource = StickerRenderer.decode(this, uri, 1024);
+                }
                 main.post(() -> {
                     status.setText("");
                     saveBtn.setEnabled(true);
