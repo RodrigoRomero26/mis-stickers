@@ -221,10 +221,17 @@ public class PackActivity extends Activity {
 
     /** Revisa el pack con las reglas de WhatsApp y muestra qué falla. */
     private void checkPack() {
+        int repaired = 0;
+        try {
+            repaired = StickerStore.repairSounds(this, packId);
+            if (repaired > 0) pack = StickerStore.load(this, packId);
+        } catch (IOException ignored) {
+        }
         java.util.List<String[]> list = new java.util.ArrayList<>();
         for (StickerStore.Sticker s : pack.stickers) list.add(new String[]{s.file, s.hasSound() ? s.sound : null});
         java.util.List<PackChecker.Item> items = PackChecker.check(StickerStore.dir(this, packId), list, pack.animated, StickerStore.TRAY_FILE);
         StringBuilder sb = new StringBuilder();
+        if (repaired > 0) sb.append("🔧 Reparé ").append(repaired).append(repaired == 1 ? " sonido" : " sonidos").append(" armados por la versión anterior.\n\n");
         int bad = 0;
         for (PackChecker.Item i : items) {
             if (!i.ok) bad++;
@@ -311,6 +318,10 @@ public class PackActivity extends Activity {
     }
 
     private void addToWhatsApp() {
+        try {
+            if (StickerStore.repairSounds(this, packId) > 0) pack = StickerStore.load(this, packId);
+        } catch (IOException ignored) {
+        }
         if (pack.stickers.isEmpty()) {
             Ui.toast(this, "Agregá al menos un sticker al pack.");
             return;

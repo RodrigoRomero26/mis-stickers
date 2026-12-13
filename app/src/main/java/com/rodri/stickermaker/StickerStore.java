@@ -190,6 +190,33 @@ public final class StickerStore {
         updateTray(c, p);
     }
 
+    /**
+     * Repara los sonidos .opus armados por versiones anteriores (que WhatsApp rechaza).
+     * Devuelve cuántos arregló; si arregla alguno, sube la versión del pack para que WhatsApp los relea.
+     */
+    public static synchronized int repairSounds(Context c, String packId) throws IOException {
+        Pack p = load(c, packId);
+        if (p == null) return 0;
+        int fixed = 0;
+        for (Sticker s : p.stickers) {
+            if (!s.hasSound() || !s.sound.endsWith(".opus")) continue;
+            File f = new File(dir(c, packId), s.sound);
+            if (!f.isFile()) continue;
+            byte[] data = Files.readAllBytes(f.toPath());
+            if (OggOpusWriter.isStrictValid(data)) continue;
+            byte[] fixedData = OggOpusWriter.rewrap(data);
+            if (fixedData != null && OggOpusWriter.isStrictValid(fixedData)) {
+                writeFile(f, fixedData);
+                fixed++;
+            }
+        }
+        if (fixed > 0) {
+            p.version++;
+            save(c, p);
+        }
+        return fixed;
+    }
+
     /** El ícono del pack (96x96 PNG) sale del primer sticker. */
     private static void updateTray(Context c, Pack p) throws IOException {
         File tray = new File(dir(c, p.id), TRAY_FILE);

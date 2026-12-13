@@ -86,7 +86,8 @@ final class AudioMaker {
         fade(pcm);
         try {
             byte[] opus = encode(pcm, true, new File(work, "snd.opus"));
-            if (opus.length > 47 && startsWith(opus, 0, "OggS") && startsWith(opus, 28, "OpusHead") && opus.length <= MAX_BYTES) {
+            if (opus.length > 47 && startsWith(opus, 0, "OggS") && startsWith(opus, 28, "OpusHead")
+                    && OggOpusWriter.isStrictValid(opus) && opus.length <= MAX_BYTES) {
                 return new Result(opus, ".opus");
             }
         } catch (IOException | RuntimeException ignored) {
@@ -276,15 +277,18 @@ final class AudioMaker {
         if (!opus) f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
         f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024);
         MediaCodec enc = MediaCodec.createEncoderByType(mime);
-        MediaMuxer mux = new MediaMuxer(out.getAbsolutePath(),
-                opus ? MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG : MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        // Opus: los paquetes se empaquetan con OggOpusWriter (el muxer OGG de Android arma archivos
+        // que WhatsApp rechaza). AAC: MediaMuxer MP4 y después se quitan las listas de edición.
+        MediaMuxer mux = opus ? null : new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        java.util.List<byte[]> packets = new java.util.ArrayList<>();
+        int preSkip = 312;
         boolean muxStarted = false;
         try {
             enc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             enc.start();
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int pos = 0, track = -1;
-            boolean inDone = false;
+            boolean inDone = false, gotFormat = false;
             for (int guard = 0; guard < 200_000; guard++) {
                 if (!inDone) {
                     int in = enc.dequeueInputBuffer(TIMEOUT_US);
@@ -306,20 +310,41 @@ final class AudioMaker {
                 }
                 int out2 = enc.dequeueOutputBuffer(info, TIMEOUT_US);
                 if (out2 == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    track = mux.addTrack(enc.getOutputFormat());
-                    mux.start();
-                    muxStarted = true;
+                    MediaFormat of = enc.getOutputFormat();
+                    gotFormat = true;
+                    if (opus) {
+                        // csd-1 = retardo del codificador en nanosegundos → pre-skip en muestras a 48 kHz
+                        ByteBuffer d = of.getByteBuffer("csd-1");
+                        if (d != null && d.remaining() >= 8) {
+                            long ns = d.order(ByteOrder.LITTLE_ENDIAN).getLong(d.position());
+                            if (ns > 0 && ns < 100_000_000L) preSkip = (int) (ns * RATE / 1_000_000_000L);
+                        }
+                    } else {
+                        track = mux.addTrack(of);
+                        mux.start();
+                        muxStarted = true;
+                    }
                 } else if (out2 >= 0) {
                     ByteBuffer ob = enc.getOutputBuffer(out2);
                     boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
-                    if (!config && info.size > 0 && muxStarted && ob != null) {
+                    if (!config && info.size > 0 && ob != null) {
                         ob.position(info.offset);
                         ob.limit(info.offset + info.size);
-                        mux.writeSampleData(track, ob, info);
+                        if (opus) {
+                            byte[] p = new byte[info.size];
+                            ob.get(p);
+                            packets.add(p);
+                        } else if (muxStarted) {
+                            mux.writeSampleData(track, ob, info);
+                        }
                     }
                     enc.releaseOutputBuffer(out2, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
                 }
+            }
+            if (opus) {
+                if (packets.isEmpty()) throw new IOException("El codificador no produjo audio");
+                return OggOpusWriter.write(packets, preSkip, pcm.length, "Mis Stickers");
             }
             if (!muxStarted) throw new IOException("El codificador no produjo audio");
         } finally {
@@ -328,11 +353,13 @@ final class AudioMaker {
             } catch (RuntimeException ignored) {
             }
             enc.release();
-            try {
-                if (muxStarted) mux.stop();
-            } catch (RuntimeException ignored) {
+            if (mux != null) {
+                try {
+                    if (muxStarted) mux.stop();
+                } catch (RuntimeException ignored) {
+                }
+                mux.release();
             }
-            mux.release();
         }
         return Files.readAllBytes(out.toPath());
     }

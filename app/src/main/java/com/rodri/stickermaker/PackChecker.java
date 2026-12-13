@@ -143,6 +143,9 @@ final class PackChecker {
             if (!(b.length >= 47 && tag(b, 0).equals("OggS") && new String(b, 28, 8, StandardCharsets.ISO_8859_1).equals("OpusHead"))) {
                 return new Item(label, false, "no es Opus en Ogg");
             }
+            if (!OggOpusWriter.isStrictValid(b)) {
+                return new Item(label, false, "archivo Opus mal armado (tiempos de la primera página o falta la marca de fin)");
+            }
             long ms = oggOpusDurationMs(b);
             if (ms <= 0) return new Item(label, false, "no se puede medir la duración (granule " + lastGranule(b) + ")");
             if (ms > 10_000) return new Item(label, false, "dura " + ms + " ms (máx. 10 s)");
