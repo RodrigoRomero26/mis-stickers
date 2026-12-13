@@ -18,6 +18,11 @@ public abstract class FrameSource implements Closeable {
 
     public abstract Bitmap frameAt(int ms) throws IOException;
 
+    /** Cuadros por segundo del original, o 0 si no se sabe. */
+    public float frameRate() {
+        return 0;
+    }
+
     public static FrameSource open(Context c, Uri uri, String mime) throws IOException {
         if (mime != null && mime.startsWith("video/")) return new VideoSource(c, uri);
         byte[] data = readAll(c, uri, 60 * 1024 * 1024);
@@ -121,6 +126,21 @@ public abstract class FrameSource implements Closeable {
         @Override
         public int durationMs() {
             return duration;
+        }
+
+        @Override
+        public float frameRate() {
+            if (demux != null && demux.durationUs > 0) {
+                return (float) (demux.sampleCount() * 1_000_000.0 / demux.durationUs);
+            }
+            if (retrieverOk) {
+                try {
+                    String c = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
+                    if (c != null && duration > 0) return Long.parseLong(c.trim()) * 1000f / duration;
+                } catch (RuntimeException ignored) {
+                }
+            }
+            return 0;
         }
 
         @Override

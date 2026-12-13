@@ -15,6 +15,16 @@ public final class WebpAnim {
     private WebpAnim() {}
 
     public static byte[] encode(List<byte[]> frames, List<Integer> durationsMs, int width, int height) {
+        List<int[]> rects = new java.util.ArrayList<>();
+        for (int i = 0; i < frames.size(); i++) rects.add(new int[]{0, 0, width, height});
+        return encode(frames, durationsMs, rects, width, height);
+    }
+
+    /**
+     * Igual que arriba, pero cada cuadro puede ser solo una parte del lienzo (rects: {x, y, w, h}, x e y pares).
+     * El resto del lienzo conserva lo del cuadro anterior, así solo se guarda lo que cambia.
+     */
+    public static byte[] encode(List<byte[]> frames, List<Integer> durationsMs, List<int[]> rects, int width, int height) {
         if (frames.isEmpty()) throw new IllegalArgumentException("Sin cuadros");
         if (frames.size() != durationsMs.size()) throw new IllegalArgumentException("Duraciones inválidas");
 
@@ -46,10 +56,14 @@ public final class WebpAnim {
             if (img == null) throw new IllegalArgumentException("El cuadro " + i + " no tiene imagen");
 
             ByteArrayOutputStream payload = new ByteArrayOutputStream();
-            le24(payload, 0);              // X / 2
-            le24(payload, 0);              // Y / 2
-            le24(payload, width - 1);
-            le24(payload, height - 1);
+            int[] r = rects.get(i);
+            if ((r[0] & 1) != 0 || (r[1] & 1) != 0 || r[0] + r[2] > width || r[1] + r[3] > height) {
+                throw new IllegalArgumentException("Rectángulo inválido en el cuadro " + i);
+            }
+            le24(payload, r[0] / 2);       // X / 2
+            le24(payload, r[1] / 2);       // Y / 2
+            le24(payload, r[2] - 1);
+            le24(payload, r[3] - 1);
             le24(payload, Math.max(8, durationsMs.get(i)));
             payload.write(0x02);           // sin mezcla (cada cuadro reemplaza al anterior), sin descarte
             if (alph != null && !"VP8L".equals(imgTag)) {

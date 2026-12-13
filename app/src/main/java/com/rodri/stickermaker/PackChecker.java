@@ -90,10 +90,11 @@ final class PackChecker {
                     break;
                 case "ANMF": {
                     frames++;
+                    int fx = u24(b, d) * 2, fy = u24(b, d + 3) * 2;
                     int fw = u24(b, d + 6) + 1, fh = u24(b, d + 9) + 1, dur = u24(b, d + 12);
                     totalMs += dur;
                     minFrame = Math.min(minFrame, dur);
-                    if (fw > w || fh > h) return new Item(label, false, "cuadro " + frames + " más grande que el lienzo");
+                    if (fx + fw > w || fy + fh > h) return new Item(label, false, "cuadro " + frames + " más grande que el lienzo");
                     break;
                 }
                 case "VP8 ":
