@@ -77,6 +77,9 @@ public abstract class FrameSource implements Closeable {
 
         /** Datos para diagnosticar: tamaño y tipo real del archivo. */
         private static String describe(Context c, Uri uri) {
+            if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+                return " (MP4 " + Mp4Info.describe(new java.io.File(uri.getPath())) + ")";
+            }
             try (java.io.InputStream in = c.getContentResolver().openInputStream(uri)) {
                 if (in == null) return "";
                 byte[] head = new byte[12];

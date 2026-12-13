@@ -180,8 +180,45 @@ public class EditorActivity extends Activity {
                 });
             }
         } catch (Exception e) {
-            main.post(() -> status.setText("No se pudo abrir el archivo: " + e.getMessage()));
+            main.post(() -> {
+                status.setText("No se pudo abrir el archivo: " + e.getMessage());
+                offerSaveForDiagnosis();
+            });
         }
+    }
+
+    /** Si falla un archivo bajado de X, permite guardarlo en Descargas para revisarlo. */
+    private void offerSaveForDiagnosis() {
+        if (!"file".equals(uri.getScheme())) return;
+        saveBtn.setText("📥  Guardar el archivo en Descargas (para revisarlo)");
+        saveBtn.setEnabled(true);
+        saveBtn.setOnClickListener(v -> {
+            saveBtn.setEnabled(false);
+            exec.submit(() -> {
+                try {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    String name = "x_debug_" + System.currentTimeMillis() + ".mp4";
+                    cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                    cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                    Uri dst = getContentResolver().insert(
+                            android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
+                    if (dst == null) throw new java.io.IOException("No se pudo crear el archivo");
+                    try (java.io.InputStream in = new java.io.FileInputStream(uri.getPath());
+                         java.io.OutputStream out = getContentResolver().openOutputStream(dst)) {
+                        if (out == null) throw new java.io.IOException("No se pudo escribir");
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    main.post(() -> Ui.toast(this, "Guardado en Descargas como " + name));
+                } catch (Exception err) {
+                    main.post(() -> {
+                        saveBtn.setEnabled(true);
+                        Ui.toast(this, "No se pudo guardar: " + err.getMessage());
+                    });
+                }
+            });
+        });
     }
 
     private void setupTime() {

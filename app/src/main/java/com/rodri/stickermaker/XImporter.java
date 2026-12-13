@@ -98,14 +98,19 @@ public final class XImporter {
         HttpURLConnection con = open(m.url);
         try {
             check(con);
+            long expected = con.getContentLengthLong();
+            int total = 0;
             try (InputStream in = con.getInputStream(); FileOutputStream fo = new FileOutputStream(out)) {
                 byte[] buf = new byte[64 * 1024];
-                int n, total = 0;
+                int n;
                 while ((n = in.read(buf)) > 0) {
                     total += n;
                     if (total > MAX_DOWNLOAD) throw new IOException("El archivo es demasiado grande");
                     fo.write(buf, 0, n);
                 }
+            }
+            if (expected > 0 && total != expected) {
+                throw new IOException("La descarga quedó incompleta (" + total / 1024 + " de " + expected / 1024 + " KB). Probá de nuevo.");
             }
         } finally {
             con.disconnect();
