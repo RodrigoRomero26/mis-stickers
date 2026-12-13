@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.2.2-build${{ github.run_number }}"
+          TAG="v1.2.3-build${{ github.run_number }}"
           gh release create "$TAG" MisStickers.apk \
             --title "Mis Stickers (build ${{ github.run_number }})" \
             --notes "APK listo para instalar. Requiere Android 10+." \

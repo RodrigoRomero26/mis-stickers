@@ -31,7 +31,9 @@ final class CodecFrameReader implements Closeable {
 
     CodecFrameReader(Context c, Uri uri, int rotation) throws IOException {
         this.rotation = rotation;
-        ex.setDataSource(c, uri, null);
+        try (android.os.ParcelFileDescriptor pfd = openFd(c, uri)) {
+            ex.setDataSource(pfd.getFileDescriptor());
+        }
         int track = -1;
         for (int i = 0; i < ex.getTrackCount(); i++) {
             String mime = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
@@ -49,11 +51,27 @@ final class CodecFrameReader implements Closeable {
         codec.start();
     }
 
+    /**
+     * Abre el archivo desde la app y devuelve el descriptor. Pasarle a Android el descriptor
+     * (en vez de la ruta) evita fallas de acceso en algunos celulares.
+     */
+    static android.os.ParcelFileDescriptor openFd(Context c, Uri uri) throws IOException {
+        if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+            return android.os.ParcelFileDescriptor.open(new java.io.File(uri.getPath()),
+                    android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        android.os.ParcelFileDescriptor pfd = c.getContentResolver().openFileDescriptor(uri, "r");
+        if (pfd == null) throw new IOException("No se pudo abrir el archivo");
+        return pfd;
+    }
+
     /** Duración recorriendo las muestras (sirve aunque el archivo no la declare). */
-    static int scanDurationMs(Context c, Uri uri) {
+    static int scanDurationMs(Context c, Uri uri, StringBuilder errors) {
         MediaExtractor e = new MediaExtractor();
         try {
-            e.setDataSource(c, uri, null);
+            try (android.os.ParcelFileDescriptor pfd = openFd(c, uri)) {
+                e.setDataSource(pfd.getFileDescriptor());
+            }
             long max = 0;
             for (int i = 0; i < e.getTrackCount(); i++) {
                 MediaFormat f = e.getTrackFormat(i);
@@ -71,8 +89,10 @@ final class CodecFrameReader implements Closeable {
                 // sumar aprox. un cuadro para cubrir el último
                 return (int) (max / 1000) + 40;
             }
+            errors.append(" extractor: sin pista de video;");
             return 0;
         } catch (IOException | RuntimeException err) {
+            errors.append(" extractor: ").append(err).append(';');
             return 0;
         } finally {
             e.release();

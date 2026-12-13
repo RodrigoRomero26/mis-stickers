@@ -53,16 +53,18 @@ public abstract class FrameSource implements Closeable {
             this.context = c.getApplicationContext();
             this.uri = uri;
             int d = 0, rot = 0;
-            try {
-                r.setDataSource(c, uri);
+            StringBuilder errors = new StringBuilder();
+            try (android.os.ParcelFileDescriptor pfd = CodecFrameReader.openFd(c, uri)) {
+                r.setDataSource(pfd.getFileDescriptor());
                 d = parse(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
                 rot = parse(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
-            } catch (RuntimeException e) {
+            } catch (IOException | RuntimeException e) {
                 retrieverOk = false;
+                errors.append(" retriever: ").append(e).append(';');
             }
             // Algunos MP4 no declaran la duración: se calcula recorriendo las muestras
-            if (d <= 0) d = CodecFrameReader.scanDurationMs(c, uri);
-            if (d <= 0) throw new IOException("No pude leer el video" + describe(c, uri));
+            if (d <= 0) d = CodecFrameReader.scanDurationMs(c, uri, errors);
+            if (d <= 0) throw new IOException("No pude leer el video" + describe(c, uri) + errors);
             duration = d;
             rotation = rot;
         }
