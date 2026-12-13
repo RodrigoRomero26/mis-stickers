@@ -47,7 +47,9 @@ public abstract class FrameSource implements Closeable {
         private final int duration;
         private final int rotation;
         private boolean retrieverOk = true;
-        private CodecFrameReader codec; // respaldo para MP4 fragmentados (como algunos de X)
+        private CodecFrameReader codec; // decodificación propia cuando el lector de Android no puede
+        private Mp4Demuxer demux;       // lector propio de MP4/H.264
+        private java.io.Closeable demuxFile;
 
         VideoSource(Context c, Uri uri) throws IOException {
             this.context = c.getApplicationContext();
@@ -64,6 +66,24 @@ public abstract class FrameSource implements Closeable {
             }
             // Algunos MP4 no declaran la duración: se calcula recorriendo las muestras
             if (d <= 0) d = CodecFrameReader.scanDurationMs(c, uri, errors);
+            if (d <= 0) {
+                // El lector de Android no reconoce el archivo (pasa con algunos de X): usar el propio
+                android.os.ParcelFileDescriptor.AutoCloseInputStream in = null;
+                try {
+                    in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(CodecFrameReader.openFd(c, uri));
+                    demux = Mp4Demuxer.parse(in.getChannel());
+                    demuxFile = in;
+                    d = (int) Math.max(1, demux.durationUs / 1000);
+                    retrieverOk = false;
+                } catch (IOException | RuntimeException e) {
+                    errors.append(" lector propio: ").append(e.getMessage()).append(';');
+                    demux = null;
+                    if (in != null) try {
+                        in.close();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
             if (d <= 0) throw new IOException("No pude leer el video" + describe(c, uri) + errors);
             duration = d;
             rotation = rot;
@@ -115,13 +135,20 @@ public abstract class FrameSource implements Closeable {
                 if (b != null) return b;
                 retrieverOk = false; // a partir de acá, decodificar con MediaCodec
             }
-            if (codec == null) codec = new CodecFrameReader(context, uri, rotation);
+            if (codec == null) {
+                codec = demux != null ? new CodecFrameReader(demux, demuxFile, rotation)
+                        : new CodecFrameReader(context, uri, rotation);
+            }
             return codec.frameAt(t);
         }
 
         @Override
         public void close() {
             if (codec != null) codec.close();
+            else if (demuxFile != null) try {
+                demuxFile.close();
+            } catch (IOException ignored) {
+            }
             try {
                 r.release();
             } catch (Exception ignored) {

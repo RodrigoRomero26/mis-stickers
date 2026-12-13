@@ -17,20 +17,31 @@ import java.nio.ByteBuffer;
 
 /**
  * Decodifica cuadros con MediaCodec. Se usa cuando MediaMetadataRetriever no puede con el archivo
- * (por ejemplo, los MP4 fragmentados que entrega X para algunos GIFs y videos).
+ * (por ejemplo, archivos de X que el lector de Android de algunos celulares no reconoce).
  */
 final class CodecFrameReader implements Closeable {
     private static final long TIMEOUT_US = 10_000;
     private static final int MAX_SIDE = 720;
 
-    private final MediaExtractor ex = new MediaExtractor();
+    /** De dónde salen las muestras comprimidas: el lector de Android o el propio (Mp4Demuxer). */
+    private interface Source {
+        void seekSync(long us);
+        int read(ByteBuffer buf) throws IOException; // tamaño, o -1 al final
+        long time();
+        void advance();
+        void close();
+    }
+
+    private final Source src;
     private final MediaCodec codec;
     private final int rotation;
     private long lastPtsUs = Long.MIN_VALUE;
     private boolean inputDone;
 
+    /** Usa el lector de Android (MediaExtractor). */
     CodecFrameReader(Context c, Uri uri, int rotation) throws IOException {
         this.rotation = rotation;
+        final MediaExtractor ex = new MediaExtractor();
         try (android.os.ParcelFileDescriptor pfd = openFd(c, uri)) {
             ex.setDataSource(pfd.getFileDescriptor());
         }
@@ -42,13 +53,59 @@ final class CodecFrameReader implements Closeable {
                 break;
             }
         }
-        if (track < 0) throw new IOException("El archivo no tiene video");
+        if (track < 0) {
+            ex.release();
+            throw new IOException("El archivo no tiene video");
+        }
         ex.selectTrack(track);
         MediaFormat f = ex.getTrackFormat(track);
+        src = new Source() {
+            public void seekSync(long us) { ex.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC); }
+            public int read(ByteBuffer buf) { return ex.readSampleData(buf, 0); }
+            public long time() { return ex.getSampleTime(); }
+            public void advance() { ex.advance(); }
+            public void close() { ex.release(); }
+        };
+        codec = start(f);
+    }
+
+    /** Usa el lector propio de MP4/H.264 (para archivos que el de Android no reconoce). */
+    CodecFrameReader(final Mp4Demuxer d, final java.io.Closeable file, int rotation) throws IOException {
+        this.rotation = rotation;
+        MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, d.width, d.height);
+        f.setByteBuffer("csd-0", ByteBuffer.wrap(d.csd(d.sps)));
+        f.setByteBuffer("csd-1", ByteBuffer.wrap(d.csd(d.pps)));
+        int maxSize = 0;
+        for (int sz : d.sizes) maxSize = Math.max(maxSize, sz);
+        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxSize + 1024);
+        src = new Source() {
+            int i = 0;
+            public void seekSync(long us) { i = d.syncBefore(us); }
+            public int read(ByteBuffer buf) throws IOException {
+                if (i >= d.sampleCount()) return -1;
+                byte[] s = d.sampleAnnexB(i);
+                buf.clear();
+                buf.put(s);
+                return s.length;
+            }
+            public long time() { return i < d.sampleCount() ? d.ptsUs[i] : -1; }
+            public void advance() { i++; }
+            public void close() {
+                try {
+                    file.close();
+                } catch (IOException ignored) {
+                }
+            }
+        };
+        codec = start(f);
+    }
+
+    private static MediaCodec start(MediaFormat f) throws IOException {
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-        codec = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
-        codec.configure(f, null, null, 0);
-        codec.start();
+        MediaCodec c = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
+        c.configure(f, null, null, 0);
+        c.start();
+        return c;
     }
 
     /**
@@ -102,7 +159,7 @@ final class CodecFrameReader implements Closeable {
     Bitmap frameAt(int ms) throws IOException {
         long target = ms * 1000L;
         if (target < lastPtsUs || lastPtsUs == Long.MIN_VALUE || target - lastPtsUs > 3_000_000) {
-            ex.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            src.seekSync(target);
             codec.flush();
             inputDone = false;
             lastPtsUs = Long.MIN_VALUE;
@@ -113,13 +170,13 @@ final class CodecFrameReader implements Closeable {
                 int in = codec.dequeueInputBuffer(TIMEOUT_US);
                 if (in >= 0) {
                     ByteBuffer buf = codec.getInputBuffer(in);
-                    int size = buf == null ? -1 : ex.readSampleData(buf, 0);
+                    int size = buf == null ? -1 : src.read(buf);
                     if (size < 0) {
                         codec.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                         inputDone = true;
                     } else {
-                        codec.queueInputBuffer(in, 0, size, ex.getSampleTime(), 0);
-                        ex.advance();
+                        codec.queueInputBuffer(in, 0, size, src.time(), 0);
+                        src.advance();
                     }
                 }
             }
@@ -197,6 +254,6 @@ final class CodecFrameReader implements Closeable {
         } catch (RuntimeException ignored) {
         }
         codec.release();
-        ex.release();
+        src.close();
     }
 }
