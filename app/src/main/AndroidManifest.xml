@@ -3,6 +3,8 @@
 
     <!-- Para descargar GIFs/videos de X/Twitter -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Para grabar la voz de un sticker con sonido (se pide solo al usarlo) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Necesario en Android 11+ para detectar y abrir WhatsApp -->
     <queries>

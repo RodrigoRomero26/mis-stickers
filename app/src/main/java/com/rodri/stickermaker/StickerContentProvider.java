@@ -85,7 +85,9 @@ public class StickerContentProvider extends ContentProvider {
 
     private Cursor stickersCursor(Uri uri, StickerStore.Pack p) {
         MatrixCursor c = new MatrixCursor(new String[]{
-                "sticker_file_name", "sticker_emoji", "sticker_accessibility_text"});
+                "sticker_file_name", "sticker_emoji", "sticker_accessibility_text",
+                // Opcional (WhatsApp 2.26.48.10+): sonido que suena al tocar el sticker
+                "sticker_sound_file_name"});
         if (p != null && !p.stickers.isEmpty()) {
             int total = Math.max(p.stickers.size(), StickerStore.WHATSAPP_MIN);
             for (int i = 0; i < total; i++) {
@@ -93,7 +95,7 @@ public class StickerContentProvider extends ContentProvider {
                 int round = i / p.stickers.size();
                 String name = round == 0 ? s.file : REPEAT_PREFIX + round + "_" + s.file;
                 String label = TextUtils.isEmpty(s.label) ? "Sticker" : s.label;
-                c.addRow(new Object[]{name, TextUtils.join(",", s.emojis), label});
+                c.addRow(new Object[]{name, TextUtils.join(",", s.emojis), label, s.hasSound() ? s.sound : ""});
             }
         }
         c.setNotificationUri(getContext().getContentResolver(), uri);
@@ -124,7 +126,11 @@ public class StickerContentProvider extends ContentProvider {
             case STICKERS:
                 return "vnd.android.cursor.dir/vnd." + authority + ".stickers";
             case STICKER_ASSET:
-                return uri.getLastPathSegment().endsWith(".png") ? "image/png" : "image/webp";
+                String last = uri.getLastPathSegment();
+                if (last.endsWith(".png")) return "image/png";
+                if (last.endsWith(".opus")) return "audio/ogg";
+                if (last.endsWith(".m4a")) return "audio/mp4";
+                return "image/webp";
             default:
                 throw new IllegalArgumentException("URI desconocida: " + uri);
         }

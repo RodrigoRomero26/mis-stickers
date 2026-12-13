@@ -32,6 +32,11 @@ public final class StickerStore {
         public String file;
         public List<String> emojis = new ArrayList<>();
         public String label = "";
+        public String sound = ""; // archivo .opus/.m4a opcional
+
+        public boolean hasSound() {
+            return sound != null && !sound.isEmpty();
+        }
     }
 
     public static final class Pack {
@@ -86,6 +91,7 @@ public final class StickerStore {
                 Sticker s = new Sticker();
                 s.file = so.getString("file");
                 s.label = so.optString("label", "");
+                s.sound = so.optString("sound", "");
                 JSONArray em = so.getJSONArray("emojis");
                 for (int j = 0; j < em.length(); j++) s.emojis.add(em.getString(j));
                 p.stickers.add(s);
@@ -108,6 +114,7 @@ public final class StickerStore {
                 JSONObject so = new JSONObject();
                 so.put("file", s.file);
                 so.put("label", s.label);
+                if (s.hasSound()) so.put("sound", s.sound);
                 JSONArray em = new JSONArray();
                 for (String e : s.emojis) em.put(e);
                 so.put("emojis", em);
@@ -142,6 +149,11 @@ public final class StickerStore {
 
     public static synchronized void addSticker(Context c, String packId, byte[] webp, List<String> emojis, String label)
             throws IOException {
+        addSticker(c, packId, webp, emojis, label, null, null);
+    }
+
+    public static synchronized void addSticker(Context c, String packId, byte[] webp, List<String> emojis, String label,
+                                               byte[] sound, String soundExt) throws IOException {
         Pack p = load(c, packId);
         if (p == null) throw new IOException("El pack no existe");
         if (p.stickers.size() >= MAX_STICKERS) throw new IOException("El pack ya tiene " + MAX_STICKERS + " stickers");
@@ -150,6 +162,10 @@ public final class StickerStore {
         s.emojis.addAll(emojis);
         s.label = label == null ? "" : label;
         writeFile(new File(dir(c, packId), s.file), webp);
+        if (sound != null && sound.length > 0 && (".opus".equals(soundExt) || ".m4a".equals(soundExt))) {
+            s.sound = s.file.replace(".webp", soundExt);
+            writeFile(new File(dir(c, packId), s.sound), sound);
+        }
         p.stickers.add(s);
         p.version++;
         save(c, p);
@@ -161,9 +177,11 @@ public final class StickerStore {
         if (p == null) return;
         for (int i = 0; i < p.stickers.size(); i++) {
             if (p.stickers.get(i).file.equals(file)) {
-                p.stickers.remove(i);
+                StickerStore.Sticker gone = p.stickers.remove(i);
                 //noinspection ResultOfMethodCallIgnored
                 new File(dir(c, packId), file).delete();
+                if (gone.hasSound()) //noinspection ResultOfMethodCallIgnored
+                    new File(dir(c, packId), gone.sound).delete();
                 break;
             }
         }

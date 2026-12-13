@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Lector propio de MP4 (no fragmentado) con video H.264. Se usa cuando el lector de Android
+ * Lector propio de MP4 (no fragmentado): pista de video H.264 o de audio AAC. Se usa cuando el lector de Android
  * no reconoce la pista de video, como pasa en algunos celulares con los archivos que arma X.
  * Java puro: se puede probar fuera del teléfono.
  */
@@ -18,6 +18,11 @@ final class Mp4Demuxer {
     int nalLengthSize = 4;
     final List<byte[]> sps = new ArrayList<>();
     final List<byte[]> pps = new ArrayList<>();
+    // Audio (AAC)
+    int sampleRate, channels;
+    byte[] audioConfig; // AudioSpecificConfig (csd-0)
+    boolean audio;
+
     long durationUs;
     long[] offsets;
     int[] sizes;
@@ -35,7 +40,16 @@ final class Mp4Demuxer {
     }
 
     static Mp4Demuxer parse(FileChannel ch) throws IOException {
+        return parse(ch, false);
+    }
+
+    static Mp4Demuxer parseAudio(FileChannel ch) throws IOException {
+        return parse(ch, true);
+    }
+
+    private static Mp4Demuxer parse(FileChannel ch, boolean wantAudio) throws IOException {
         Mp4Demuxer d = new Mp4Demuxer(ch);
+        d.audio = wantAudio;
         long len = ch.size();
         long pos = 0;
         byte[] moov = null;
@@ -66,14 +80,14 @@ final class Mp4Demuxer {
             if (!trak.type.equals("trak")) continue;
             if (d.tryTrack(m, trak)) return d;
         }
-        throw new IOException("No hay pista de video H.264");
+        throw new IOException(wantAudio ? "No hay pista de audio AAC" : "No hay pista de video H.264");
     }
 
     private boolean tryTrack(ByteBuffer m, Box trak) throws IOException {
         Box mdia = child(m, trak, "mdia");
         if (mdia == null) return false;
         Box hdlr = child(m, mdia, "hdlr");
-        if (hdlr == null || !fourcc(m, hdlr.body + 8).equals("vide")) return false;
+        if (hdlr == null || !fourcc(m, hdlr.body + 8).equals(audio ? "soun" : "vide")) return false;
         Box mdhd = child(m, mdia, "mdhd");
         Box stbl = child(m, child(m, child(m, mdia, "minf"), "stbl"), null);
         if (mdhd == null || stbl == null) return false;
@@ -86,14 +100,28 @@ final class Mp4Demuxer {
         if (stsd == null) return false;
         int entry = stsd.body + 8;
         String fmt = fourcc(m, entry + 4);
-        if (!fmt.equals("avc1") && !fmt.equals("avc3")) return false;
-        width = m.getShort(entry + 32) & 0xffff;
-        height = m.getShort(entry + 34) & 0xffff;
         int entrySize = m.getInt(entry);
-        Box avcC = null;
-        for (Box b : children(m, entry + 86, entry + entrySize)) if (b.type.equals("avcC")) avcC = b;
-        if (avcC == null) return false;
-        parseAvcC(m, avcC);
+        if (audio) {
+            if (!fmt.equals("mp4a")) return false;
+            int sver = m.getShort(entry + 16) & 0xffff;
+            channels = m.getShort(entry + 24) & 0xffff;
+            sampleRate = (int) (u32(m, entry + 32) >>> 16);
+            int kids = entry + 36 + (sver == 1 ? 16 : sver == 2 ? 36 : 0);
+            Box esds = null;
+            for (Box b : children(m, kids, entry + entrySize)) if (b.type.equals("esds")) esds = b;
+            if (esds == null) return false;
+            audioConfig = parseEsds(m, esds.body + 4, esds.end);
+            if (audioConfig == null || audioConfig.length < 2) return false;
+            if (sampleRate <= 0) sampleRate = (int) timescale;
+        } else {
+            if (!fmt.equals("avc1") && !fmt.equals("avc3")) return false;
+            width = m.getShort(entry + 32) & 0xffff;
+            height = m.getShort(entry + 34) & 0xffff;
+            Box avcC = null;
+            for (Box b : children(m, entry + 86, entry + entrySize)) if (b.type.equals("avcC")) avcC = b;
+            if (avcC == null) return false;
+            parseAvcC(m, avcC);
+        }
 
         // Tablas de muestras
         Box stsz = child(m, stbl, "stsz"), stco = child(m, stbl, "stco"), co64 = child(m, stbl, "co64");
@@ -208,6 +236,39 @@ final class Mp4Demuxer {
             pps.add(slice(m, p + 2, l));
             p += 2 + l;
         }
+    }
+
+    /** Busca el DecoderSpecificInfo (AudioSpecificConfig) dentro del descriptor esds. */
+    private static byte[] parseEsds(ByteBuffer m, int p, int end) {
+        while (p < end) {
+            int tag = m.get(p++) & 0xff;
+            int len = 0;
+            for (int i = 0; i < 4 && p < end; i++) {
+                int b = m.get(p++) & 0xff;
+                len = (len << 7) | (b & 0x7f);
+                if ((b & 0x80) == 0) break;
+            }
+            if (tag == 0x03) { // ES_Descriptor
+                int flags = m.get(p + 2) & 0xff;
+                p += 3;
+                if ((flags & 0x80) != 0) p += 2;
+                if ((flags & 0x40) != 0) p += 1 + (m.get(p) & 0xff);
+                if ((flags & 0x20) != 0) p += 2;
+            } else if (tag == 0x04) { // DecoderConfigDescriptor
+                p += 13;
+            } else if (tag == 0x05) { // DecoderSpecificInfo
+                if (len <= 0 || p + len > end) return null;
+                return slice(m, p, len);
+            } else {
+                p += len;
+            }
+        }
+        return null;
+    }
+
+    /** Muestra i tal cual está en el archivo (para audio AAC). */
+    byte[] sampleRaw(int i) throws IOException {
+        return read(ch, offsets[i], sizes[i]).array();
     }
 
     /** Configuración del decodificador (csd-0 = SPS, csd-1 = PPS) con códigos de inicio. */

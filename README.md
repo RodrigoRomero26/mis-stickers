@@ -4,6 +4,7 @@
 - **Packs estáticos**: desde cualquier foto o imagen. Ajustar o recortar al cuadrado, texto con borde y emoji.
 - **Packs animados**: desde un video o GIF. Elegís desde dónde empieza y cuánto dura (hasta 10 s). La app genera un WebP animado de 512×512 y baja fps y calidad sola hasta que entre en los 500 KB que pide WhatsApp.
 - **Agregar a WhatsApp** con un toque (también funciona con WhatsApp Business). Si después agregás o borrás stickers, volvé a tocar el botón para actualizar el pack.
+- **Stickers con sonido** (WhatsApp 2.26.48.10 o superior): cada sticker puede llevar un sonido que suena cuando lo tocan. Puede ser el audio del video, un archivo de audio (elegís desde dónde empieza y cuánto dura) o tu voz grabada. La app lo pasa a mono, nivela el volumen y lo convierte a Opus (.opus) de hasta 9,8 s, como recomienda WhatsApp. Si el celular no puede codificar Opus, lo guarda en AAC (.m4a) sin lista de edición. Un pack puede mezclar stickers con y sin sonido.
 - **Desde un link de X/Twitter**: pegás el link de un post público (o tocás Compartir → "Hacer sticker" en la app de X) y la app baja el GIF, video o foto para editarlo. Usa el servicio público de los posts incrustados de X, que no es una API oficial: si X lo cambia, puede dejar de andar.
 - **Packs desde 1 sticker**: WhatsApp exige 3 como mínimo, así que si el pack tiene 1 o 2 la app los repite al mandarlo.
 

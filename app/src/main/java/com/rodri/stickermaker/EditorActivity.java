@@ -63,6 +63,7 @@ public class EditorActivity extends Activity {
     private TextView startTv, lenTv, status;
     private LinearLayout timeBox;
     private Button saveBtn;
+    private SoundPanel sound;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -152,6 +153,9 @@ public class EditorActivity extends Activity {
         emojiEt.setText("😀");
         col.addView(emojiEt, Ui.wide(this, 8));
 
+        sound = new SoundPanel(this);
+        col.addView(sound.view(), Ui.wide(this, 12));
+
         saveBtn = Ui.button(this, "💾  Guardar sticker", v -> save());
         col.addView(saveBtn);
 
@@ -164,12 +168,22 @@ public class EditorActivity extends Activity {
                 source = FrameSource.open(this, uri, mime);
                 durationMs = source.durationMs();
                 main.post(this::setupTime);
+                sound.setVideo(uri, new SoundPanel.VideoRange() {
+                    public int startMs() { return EditorActivity.this.startMs(); }
+                    public int lenMs() { return EditorActivity.this.lenMs(); }
+                });
             } else {
                 if (mime != null && mime.startsWith("video/")) {
                     // Pack estático con un video/GIF: se usa un cuadro del medio
+                    final int dur;
                     try (FrameSource fs = FrameSource.open(this, uri, mime)) {
                         staticSource = fs.frameAt(Math.min(500, fs.durationMs() / 2));
+                        dur = fs.durationMs();
                     }
+                    sound.setVideo(uri, new SoundPanel.VideoRange() {
+                        public int startMs() { return 0; }
+                        public int lenMs() { return Math.min(AudioMaker.MAX_MS, dur); }
+                    });
                 } else {
                     staticSource = StickerRenderer.decode(this, uri, 1024);
                 }
@@ -290,6 +304,15 @@ public class EditorActivity extends Activity {
         final List<String> emojis = parseEmojis(emojiEt.getText().toString());
         final int start = animated ? startMs() : 0;
         final int len = animated ? lenMs() : 0;
+        final SoundPanel.Spec snd;
+        try {
+            snd = sound.spec();
+        } catch (java.io.IOException e) {
+            busy = false;
+            saveBtn.setEnabled(true);
+            status.setText(e.getMessage());
+            return;
+        }
         status.setText("Generando…");
         exec.submit(() -> {
             try {
@@ -300,7 +323,13 @@ public class EditorActivity extends Activity {
                 } else {
                     data = StickerRenderer.encodeStatic(StickerRenderer.compose(staticSource, o));
                 }
-                StickerStore.addSticker(this, pack.id, data, emojis, o.text.trim());
+                AudioMaker.Result audio = null;
+                if (snd != null) {
+                    main.post(() -> status.setText("Preparando el sonido…"));
+                    audio = AudioMaker.make(this, snd.uri, snd.startMs, snd.lenMs, getCacheDir());
+                }
+                StickerStore.addSticker(this, pack.id, data, emojis, o.text.trim(),
+                        audio == null ? null : audio.data, audio == null ? null : audio.ext);
                 main.post(() -> {
                     Ui.toast(this, "Sticker guardado (" + (data.length / 1000) + " KB)");
                     finish();
@@ -331,8 +360,21 @@ public class EditorActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        sound.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        sound.onPermissionResult(requestCode, grantResults);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (sound != null) sound.release();
         main.removeCallbacksAndMessages(null);
         exec.submit(() -> {
             if (source != null) {

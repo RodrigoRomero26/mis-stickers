@@ -40,7 +40,7 @@ public class PackActivity extends Activity {
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         col.addView(grid, Ui.wide(this, 12));
-        TextView hint = Ui.text(this, "Mantené apretado un sticker para borrarlo. "
+        TextView hint = Ui.text(this, "Tocá un sticker con 🔊 para escucharlo. Mantené apretado un sticker para borrarlo. "
                 + "Si agregás o borrás stickers, volvé a tocar \"Agregar a WhatsApp\" para actualizarlo.", 13, false);
         hint.setAlpha(0.7f);
         col.addView(hint);
@@ -100,7 +100,24 @@ public class PackActivity extends Activity {
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, size, 1f);
             lp.setMargins(pad / 2, 0, pad / 2, 0);
-            row.addView(iv, lp);
+            if (s.hasSound()) {
+                // Sticker con sonido: marca 🔊 y se escucha al tocarlo
+                android.widget.FrameLayout cell = new android.widget.FrameLayout(this);
+                cell.addView(iv, new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+                TextView badge = new TextView(this);
+                badge.setText("🔊");
+                badge.setTextSize(14);
+                android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.BOTTOM | android.view.Gravity.END);
+                blp.setMargins(0, 0, pad, pad / 2);
+                cell.addView(badge, blp);
+                iv.setOnClickListener(v -> playSound(new File(StickerStore.dir(this, packId), s.sound)));
+                row.addView(cell, lp);
+            } else {
+                row.addView(iv, lp);
+            }
         }
         if (row != null) {
             for (int k = pack.stickers.size() % 3; k != 0 && k < 3; k++) {
@@ -162,6 +179,38 @@ public class PackActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    private android.media.MediaPlayer player;
+
+    private void playSound(File f) {
+        stopSound();
+        try {
+            player = new android.media.MediaPlayer();
+            player.setDataSource(f.getAbsolutePath());
+            player.setOnCompletionListener(mp -> stopSound());
+            player.prepare();
+            player.start();
+        } catch (IOException | RuntimeException e) {
+            stopSound();
+            Ui.toast(this, "No se pudo reproducir el sonido");
+        }
+    }
+
+    private void stopSound() {
+        if (player != null) {
+            try {
+                player.release();
+            } catch (RuntimeException ignored) {
+            }
+            player = null;
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopSound();
     }
 
     private void pick() {
