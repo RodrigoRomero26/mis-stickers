@@ -37,6 +37,12 @@ public class PackActivity extends Activity {
         col.addView(Ui.button(this, "➕  Agregar sticker", v -> pick()));
         col.addView(Ui.button(this, "🔗  Desde un link de X/Twitter", v -> askXLink()));
         col.addView(Ui.button(this, "📲  Agregar a WhatsApp", v -> addToWhatsApp()));
+        LinearLayout tools = new LinearLayout(this);
+        android.widget.Button checkBtn = Ui.button(this, "🔎 Revisar pack", v -> checkPack());
+        android.widget.Button exportBtn = Ui.button(this, "📦 Exportar", v -> exportPack());
+        tools.addView(checkBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tools.addView(exportBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        col.addView(tools, Ui.wide(this, 0));
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         col.addView(grid, Ui.wide(this, 12));
@@ -211,6 +217,61 @@ public class PackActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopSound();
+    }
+
+    /** Revisa el pack con las reglas de WhatsApp y muestra qué falla. */
+    private void checkPack() {
+        java.util.List<String[]> list = new java.util.ArrayList<>();
+        for (StickerStore.Sticker s : pack.stickers) list.add(new String[]{s.file, s.hasSound() ? s.sound : null});
+        java.util.List<PackChecker.Item> items = PackChecker.check(StickerStore.dir(this, packId), list, pack.animated, StickerStore.TRAY_FILE);
+        StringBuilder sb = new StringBuilder();
+        int bad = 0;
+        for (PackChecker.Item i : items) {
+            if (!i.ok) bad++;
+            sb.append(i.ok ? "✅ " : "❌ ").append(i.file).append(": ").append(i.detail).append("\n");
+        }
+        int wa = 0;
+        try {
+            String v = getPackageManager().getPackageInfo("com.whatsapp", 0).versionName;
+            sb.append("\nWhatsApp ").append(v);
+            wa = 1;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        if (wa == 0) sb.append("\nWhatsApp no está instalado");
+        new AlertDialog.Builder(this)
+                .setTitle(bad == 0 ? "Todo en regla" : bad + (bad == 1 ? " problema" : " problemas"))
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    /** Guarda todos los archivos del pack en un .zip en Descargas (para revisarlo afuera). */
+    private void exportPack() {
+        new Thread(() -> {
+            try {
+                File dir = StickerStore.dir(this, packId);
+                android.content.ContentValues cv = new android.content.ContentValues();
+                String name = "pack_" + packId + "_" + System.currentTimeMillis() + ".zip";
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/zip");
+                Uri dst = getContentResolver().insert(
+                        android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
+                if (dst == null) throw new IOException("No se pudo crear el archivo");
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(dst);
+                     java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(os)) {
+                    File[] files = dir.listFiles();
+                    if (files != null) for (File f : files) {
+                        if (f.getName().endsWith(".tmp")) continue;
+                        zip.putNextEntry(new java.util.zip.ZipEntry(f.getName()));
+                        zip.write(java.nio.file.Files.readAllBytes(f.toPath()));
+                        zip.closeEntry();
+                    }
+                }
+                runOnUiThread(() -> Ui.toast(this, "Guardado en Descargas como " + name));
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> Ui.toast(this, "No se pudo exportar: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void pick() {
