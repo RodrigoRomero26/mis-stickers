@@ -110,6 +110,7 @@ public final class XImporter {
         } finally {
             con.disconnect();
         }
+        if (out.length() < 1024) throw new IOException("X devolvió un archivo vacío. Probá de nuevo.");
         return out;
     }
 

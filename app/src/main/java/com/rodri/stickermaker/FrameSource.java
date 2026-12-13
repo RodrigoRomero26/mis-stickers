@@ -42,17 +42,55 @@ public abstract class FrameSource implements Closeable {
 
     static final class VideoSource extends FrameSource {
         private final MediaMetadataRetriever r = new MediaMetadataRetriever();
+        private final Context context;
+        private final Uri uri;
         private final int duration;
+        private final int rotation;
+        private boolean retrieverOk = true;
+        private CodecFrameReader codec; // respaldo para MP4 fragmentados (como algunos de X)
 
         VideoSource(Context c, Uri uri) throws IOException {
+            this.context = c.getApplicationContext();
+            this.uri = uri;
+            int d = 0, rot = 0;
             try {
                 r.setDataSource(c, uri);
+                d = parse(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                rot = parse(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
             } catch (RuntimeException e) {
-                throw new IOException("No se pudo leer el video");
+                retrieverOk = false;
             }
-            String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            duration = d == null ? 0 : (int) Long.parseLong(d);
-            if (duration <= 0) throw new IOException("El archivo no parece un video válido");
+            // Algunos MP4 no declaran la duración: se calcula recorriendo las muestras
+            if (d <= 0) d = CodecFrameReader.scanDurationMs(c, uri);
+            if (d <= 0) throw new IOException("No pude leer el video" + describe(c, uri));
+            duration = d;
+            rotation = rot;
+        }
+
+        private static int parse(String s) {
+            try {
+                return s == null ? 0 : (int) Long.parseLong(s.trim());
+            } catch (NumberFormatException e) {
+                return 0;
+            }
+        }
+
+        /** Datos para diagnosticar: tamaño y tipo real del archivo. */
+        private static String describe(Context c, Uri uri) {
+            try (java.io.InputStream in = c.getContentResolver().openInputStream(uri)) {
+                if (in == null) return "";
+                byte[] head = new byte[12];
+                int n = in.read(head);
+                long size = n < 0 ? 0 : n;
+                byte[] buf = new byte[64 * 1024];
+                int k;
+                while ((k = in.read(buf)) > 0) size += k;
+                String kind = n >= 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p' ? "MP4"
+                        : (n > 0 && head[0] == '<' ? "HTML/texto" : (n > 0 && head[0] == '{' ? "JSON" : "desconocido"));
+                return " (archivo " + kind + " de " + (size / 1024) + " KB)";
+            } catch (IOException | RuntimeException e) {
+                return "";
+            }
         }
 
         @Override
@@ -62,15 +100,23 @@ public abstract class FrameSource implements Closeable {
 
         @Override
         public Bitmap frameAt(int ms) throws IOException {
-            long us = Math.max(0, Math.min(ms, duration - 1)) * 1000L;
-            Bitmap b = r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, 1024, 1024);
-            if (b == null) b = r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1024, 1024);
-            if (b == null) throw new IOException("No se pudo sacar el cuadro del video");
-            return b;
+            int t = Math.max(0, Math.min(ms, duration - 1));
+            if (retrieverOk && codec == null) {
+                Bitmap b = null;
+                try {
+                    b = r.getScaledFrameAtTime(t * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, 1024, 1024);
+                } catch (RuntimeException ignored) {
+                }
+                if (b != null) return b;
+                retrieverOk = false; // a partir de acá, decodificar con MediaCodec
+            }
+            if (codec == null) codec = new CodecFrameReader(context, uri, rotation);
+            return codec.frameAt(t);
         }
 
         @Override
         public void close() {
+            if (codec != null) codec.close();
             try {
                 r.release();
             } catch (Exception ignored) {
