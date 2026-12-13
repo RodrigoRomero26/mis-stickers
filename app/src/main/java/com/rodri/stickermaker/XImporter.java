@@ -89,7 +89,7 @@ public final class XImporter {
 
     /** Descarga el medio a la caché de la app. Bloquea: llamar desde un hilo de fondo. */
     public static File download(Context c, Media m) throws IOException {
-        File dir = new File(c.getCacheDir(), "x_import");
+        File dir = new File(c.getNoBackupFilesDir(), "x_import"); // la caché la puede borrar Android
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Sin espacio temporal");
         File[] old = dir.listFiles();
         if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored

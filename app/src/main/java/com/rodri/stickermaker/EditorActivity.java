@@ -74,7 +74,10 @@ public class EditorActivity extends Activity {
         if (path != null) {
             java.io.File f = new java.io.File(path);
             // Solo se aceptan archivos propios de la caché de la app
-            if (f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath() + "/") && f.isFile()) {
+            String p = f.getAbsolutePath();
+            boolean own = p.startsWith(getCacheDir().getAbsolutePath() + "/")
+                    || p.startsWith(getNoBackupFilesDir().getAbsolutePath() + "/");
+            if (own && f.isFile()) {
                 uri = Uri.fromFile(f);
             }
         }
@@ -318,7 +321,7 @@ public class EditorActivity extends Activity {
             try {
                 byte[] data;
                 if (animated) {
-                    data = AnimatedBuilder.build(source, start, len, o, getCacheDir(),
+                    data = AnimatedBuilder.build(source, start, len, o, getNoBackupFilesDir(),
                             msg -> main.post(() -> status.setText(msg)));
                 } else {
                     data = StickerRenderer.encodeStatic(StickerRenderer.compose(staticSource, o));

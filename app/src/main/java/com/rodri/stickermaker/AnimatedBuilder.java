@@ -34,17 +34,26 @@ public final class AnimatedBuilder {
 
     private AnimatedBuilder() {}
 
+    /**
+     * @param workDir carpeta para los cuadros temporales. Conviene una que Android no limpie sola
+     *                (getNoBackupFilesDir), porque la caché se puede borrar en medio del proceso.
+     */
     public static byte[] build(FrameSource src, int startMs, int lenMs, StickerRenderer.Options o,
-                               File cacheDir, Progress p) throws IOException {
+                               File workDir, Progress p) throws IOException {
         lenMs = Math.max(500, Math.min(MAX_MS, lenMs));
         float srcFps = src.frameRate();
         double fps = srcFps > 0 ? Math.max(MIN_FPS, Math.min(MAX_FPS, srcFps)) : MAX_FPS;
         int n = Math.max(2, (int) Math.floor(lenMs * fps / 1000.0));
         while (n * 1000.0 / fps > MAX_MS) n--;
 
-        File dir = new File(cacheDir, "frames");
+        File dir = new File(workDir, "frames");
         clean(dir);
         if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("Sin espacio temporal");
+        long need = (long) n * 600 * 1024 + 20L * 1024 * 1024; // cuadros comprimidos (estimado) + margen
+        if (dir.getUsableSpace() < need) {
+            throw new IOException("Falta espacio en el celular: se necesitan unos " + need / (1024 * 1024)
+                    + " MB libres. Liberá espacio o hacé un clip más corto.");
+        }
 
         final int size = StickerRenderer.SIZE;
         final int bytes = size * size * 4;
@@ -58,9 +67,7 @@ public final class AnimatedBuilder {
                 buf.clear();
                 c.copyPixelsToBuffer(buf);
                 c.recycle();
-                try (FileOutputStream out = new FileOutputStream(new File(dir, i + ".raw"))) {
-                    out.write(buf.array(), 0, bytes);
-                }
+                writeRaw(new File(dir, i + ".raw"), buf.array(), bytes);
             }
 
             Bitmap work = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
@@ -120,10 +127,24 @@ public final class AnimatedBuilder {
         }
     }
 
+    /** Guarda el cuadro comprimido rápido (deflate nivel 1): ocupa varias veces menos que crudo. */
+    private static void writeRaw(File f, byte[] data, int len) throws IOException {
+        java.util.zip.Deflater def = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
+        try (java.util.zip.DeflaterOutputStream out = new java.util.zip.DeflaterOutputStream(
+                new java.io.BufferedOutputStream(new FileOutputStream(f), 64 * 1024), def, 64 * 1024)) {
+            out.write(data, 0, len);
+        } finally {
+            def.end();
+        }
+    }
+
     private static void readRaw(File f, byte[] into) throws IOException {
-        try (FileInputStream in = new FileInputStream(f)) {
+        if (!f.isFile()) throw new IOException("Se perdió un cuadro temporal (" + f.getName() + "). Probá de nuevo.");
+        try (java.util.zip.InflaterInputStream in = new java.util.zip.InflaterInputStream(
+                new java.io.BufferedInputStream(new FileInputStream(f), 64 * 1024))) {
             int off = 0, r;
             while (off < into.length && (r = in.read(into, off, into.length - off)) > 0) off += r;
+            if (off < into.length) throw new IOException("Cuadro temporal incompleto. Probá de nuevo.");
         }
     }
 
