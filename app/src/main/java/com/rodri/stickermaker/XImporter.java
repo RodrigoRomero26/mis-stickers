@@ -41,12 +41,21 @@ public final class XImporter {
     public static final class Media {
         public final boolean video;   // video o GIF (X los entrega como MP4)
         public final boolean gif;
-        public final String url;
+        public final String url;      // la mejor opción
+        final List<String> urls;      // alternativas en orden de preferencia
+        String tweetId;               // para pedir links alternativos si falla la descarga
+        int index;                    // posición entre los medios del mismo tipo
+        boolean fromFx;               // vino de FxTwitter (no hay otra alternativa)
 
-        Media(boolean video, boolean gif, String url) {
+        Media(boolean video, boolean gif, List<String> urls) {
             this.video = video;
             this.gif = gif;
-            this.url = url;
+            this.urls = urls;
+            this.url = urls.get(0);
+        }
+
+        Media(boolean video, boolean gif, String url) {
+            this(video, gif, java.util.Collections.singletonList(url));
         }
 
         public String mime() {
@@ -72,12 +81,31 @@ public final class XImporter {
     public static List<Media> resolve(String link) throws IOException {
         String id = tweetId(link);
         if (id == null) throw new IOException("Ese link no parece de un post de X/Twitter.");
-        JSONObject tweet = fetchTweet(id);
         List<Media> out = new ArrayList<>();
-        collect(tweet, out);
-        JSONObject quoted = tweet.optJSONObject("quoted_tweet");
-        if (out.isEmpty() && quoted != null) collect(quoted, out);
+        String xError = null;
+        try {
+            JSONObject tweet = fetchTweet(id);
+            collect(tweet, out);
+            JSONObject quoted = tweet.optJSONObject("quoted_tweet");
+            if (out.isEmpty() && quoted != null) collect(quoted, out);
+        } catch (IOException e) {
+            xError = e.getMessage();
+        }
+        if (out.isEmpty()) {
+            // Respaldo: FxTwitter (api.fxtwitter.com), servicio público que lee posts de X
+            try {
+                out.addAll(fetchFx(id));
+            } catch (IOException e) {
+                if (xError != null) throw new IOException("Leyendo el post: " + xError + " / FxTwitter: " + e.getMessage());
+                throw new IOException("Leyendo el post: " + e.getMessage());
+            }
+        }
         if (out.isEmpty()) throw new IOException("Ese post no tiene GIFs, videos ni fotos.");
+        int v = 0, ph = 0;
+        for (Media m : out) {
+            m.tweetId = id;
+            m.index = m.video ? v++ : ph++;
+        }
         return out;
     }
 
@@ -95,9 +123,56 @@ public final class XImporter {
         if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored
             f.delete();
         File out = new File(dir, "x_" + System.currentTimeMillis() + (m.video ? ".mp4" : ".jpg"));
-        HttpURLConnection con = open(m.url);
+
+        List<String> tries = new ArrayList<>(m.urls);
+        String lastError = null;
+        boolean askedFx = m.fromFx;
+        for (int i = 0; i < tries.size() || !askedFx; i++) {
+            if (i >= tries.size()) {
+                // Se agotaron los links de X: pedir los de FxTwitter para el mismo medio
+                askedFx = true;
+                try {
+                    Media alt = sameMedia(fetchFx(m.tweetId), m);
+                    if (alt != null) for (String u : alt.urls) if (!tries.contains(u)) tries.add(u);
+                } catch (IOException e) {
+                    lastError = lastError == null ? e.getMessage() : lastError;
+                }
+                if (i >= tries.size()) break;
+            }
+            String u = tries.get(i);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    fetchTo(u, out, attempt == 1);
+                    return out;
+                } catch (IOException e) {
+                    lastError = e.getMessage();
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        out.delete();
+        throw new IOException("Bajando el " + (m.video ? "video" : "archivo") + ": " + (lastError == null ? "falló" : lastError));
+    }
+
+    private static Media sameMedia(List<Media> list, Media m) {
+        int k = 0;
+        for (Media x : list) {
+            if (x.video != m.video) continue;
+            if (k++ == m.index) return x;
+        }
+        return null;
+    }
+
+    /** Descarga una URL al archivo. withReferer: manda los encabezados que manda x.com (algunos CDN lo piden). */
+    private static void fetchTo(String url, File out, boolean withReferer) throws IOException {
+        HttpURLConnection con = open(url);
+        if (withReferer) {
+            con.setRequestProperty("Referer", "https://x.com/");
+            con.setRequestProperty("Origin", "https://x.com");
+        }
         try {
-            check(con);
+            int code = con.getResponseCode();
+            if (code != 200) throw new IOException("error " + code + " de " + new URL(url).getHost());
             long expected = con.getContentLengthLong();
             int total = 0;
             try (InputStream in = con.getInputStream(); FileOutputStream fo = new FileOutputStream(out)) {
@@ -105,18 +180,62 @@ public final class XImporter {
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     total += n;
-                    if (total > MAX_DOWNLOAD) throw new IOException("El archivo es demasiado grande");
+                    if (total > MAX_DOWNLOAD) throw new IOException("el archivo es demasiado grande");
                     fo.write(buf, 0, n);
                 }
             }
             if (expected > 0 && total != expected) {
-                throw new IOException("La descarga quedó incompleta (" + total / 1024 + " de " + expected / 1024 + " KB). Probá de nuevo.");
+                throw new IOException("descarga incompleta (" + total / 1024 + " de " + expected / 1024 + " KB)");
             }
+            if (out.length() < 1024) throw new IOException("archivo vacío");
         } finally {
             con.disconnect();
         }
-        if (out.length() < 1024) throw new IOException("X devolvió un archivo vacío. Probá de nuevo.");
-        return out;
+    }
+
+    /** Lee el post desde FxTwitter: {code, tweet: {media: {videos: [...], photos: [...]}}}. */
+    private static List<Media> fetchFx(String id) throws IOException {
+        HttpURLConnection con = open("https://api.fxtwitter.com/status/" + id);
+        try {
+            int code = con.getResponseCode();
+            if (code == 404) throw new IOException("no encontré el post (¿es público?)");
+            if (code != 200) throw new IOException("error " + code);
+            JSONObject o = new JSONObject(readText(con.getInputStream()));
+            JSONObject tweet = o.optJSONObject("tweet");
+            if (tweet == null) throw new IOException("respuesta sin datos del post");
+            List<Media> out = new ArrayList<>();
+            collectFx(tweet, out);
+            JSONObject quote = tweet.optJSONObject("quote");
+            if (out.isEmpty() && quote != null) collectFx(quote, out);
+            for (Media m : out) m.fromFx = true;
+            return out;
+        } catch (JSONException e) {
+            throw new IOException("respuesta inesperada");
+        } finally {
+            con.disconnect();
+        }
+    }
+
+    private static void collectFx(JSONObject tweet, List<Media> out) {
+        JSONObject media = tweet.optJSONObject("media");
+        if (media == null) return;
+        JSONArray videos = media.optJSONArray("videos");
+        if (videos != null) for (int i = 0; i < videos.length(); i++) {
+            JSONObject v = videos.optJSONObject(i);
+            if (v == null) continue;
+            List<String> urls = new ArrayList<>();
+            JSONArray formats = v.optJSONArray("formats");
+            if (formats != null) urls.addAll(rankMp4(formats, "container", "mp4", "bitrate", true));
+            String main = v.optString("url", null);
+            if (main != null && !urls.contains(main) && main.contains(".mp4")) urls.add(main);
+            if (!urls.isEmpty()) out.add(new Media(true, "gif".equals(v.optString("type")), urls));
+        }
+        JSONArray photos = media.optJSONArray("photos");
+        if (photos != null) for (int i = 0; i < photos.length(); i++) {
+            JSONObject ph = photos.optJSONObject(i);
+            String u = ph == null ? null : ph.optString("url", null);
+            if (u != null && "photo".equals(ph.optString("type", "photo"))) out.add(new Media(false, false, u));
+        }
     }
 
     // ---- interno ----
@@ -190,36 +309,42 @@ public final class XImporter {
                 String u = d.optString("media_url_https", null);
                 if (u != null) out.add(new Media(false, false, u + (u.contains("?") ? "&" : "?") + "name=large"));
             } else if ("video".equals(type) || "animated_gif".equals(type)) {
-                String u = bestMp4(d.optJSONObject("video_info"));
-                if (u != null) out.add(new Media(true, "animated_gif".equals(type), u));
+                JSONObject info = d.optJSONObject("video_info");
+                JSONArray vars = info == null ? null : info.optJSONArray("variants");
+                List<String> urls = vars == null ? new ArrayList<String>() : rankMp4(vars, "content_type", "mp4", "bitrate", false);
+                if (!urls.isEmpty()) out.add(new Media(true, "animated_gif".equals(type), urls));
             }
         }
     }
 
-    /** La variante MP4 de mayor calidad sin pasar ~2,5 Mbps (sobra para un sticker de 512 px). */
-    private static String bestMp4(JSONObject info) {
-        if (info == null) return null;
-        JSONArray vars = info.optJSONArray("variants");
-        if (vars == null) return null;
-        String best = null, smallest = null;
-        long bestRate = -1, smallestRate = Long.MAX_VALUE;
+    /**
+     * Ordena las variantes MP4: primero la de mayor calidad sin pasar ~2,5 Mbps (sobra para 512 px),
+     * después las demás de menor a mayor como alternativas. Evita HEVC/AV1 si hay H.264.
+     */
+    private static List<String> rankMp4(JSONArray vars, String typeKey, String mustContain, String rateKey, boolean fx) {
+        List<long[]> ok = new ArrayList<>();
+        List<String> urls = new ArrayList<>();
         for (int i = 0; i < vars.length(); i++) {
             JSONObject v = vars.optJSONObject(i);
             if (v == null) continue;
-            String type = v.optString("content_type", v.optString("type"));
+            String type = v.optString(typeKey, v.optString("type", ""));
             String url = v.optString("url", v.optString("src", null));
-            if (url == null || !type.contains("mp4")) continue;
-            long rate = v.optLong("bitrate", 0);
-            if (rate <= MAX_VIDEO_BITRATE && rate > bestRate) {
-                bestRate = rate;
-                best = url;
+            if (url == null || !type.contains(mustContain)) continue;
+            if (fx) {
+                String codec = v.optString("codec", "h264");
+                if (!codec.isEmpty() && !codec.equals("h264")) continue;
             }
-            if (rate < smallestRate) {
-                smallestRate = rate;
-                smallest = url;
-            }
+            urls.add(url);
+            ok.add(new long[]{v.optLong(rateKey, 0), urls.size() - 1});
         }
-        return best != null ? best : smallest;
+        java.util.Collections.sort(ok, (a, b) -> {
+            boolean ia = a[0] <= MAX_VIDEO_BITRATE, ib = b[0] <= MAX_VIDEO_BITRATE;
+            if (ia != ib) return ia ? -1 : 1;
+            return ia ? Long.compare(b[0], a[0]) : Long.compare(a[0], b[0]);
+        });
+        List<String> out = new ArrayList<>();
+        for (long[] o : ok) out.add(urls.get((int) o[1]));
+        return out;
     }
 
     private static HttpURLConnection open(String url) throws IOException {
