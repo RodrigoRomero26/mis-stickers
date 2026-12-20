@@ -59,8 +59,18 @@ public class EditorActivity extends Activity {
     private RadioButton fillRb;
     private EditText textEt, emojiEt;
     private CheckBox topCb;
-    private SeekBar startSb, lenSb;
-    private TextView startTv, lenTv, status;
+    private TrimBar trim;
+    private TextView trimTv, status;
+    private Button resultBtn;
+    // Resultado ya generado (lo que se ve con "Ver resultado"); Guardar lo reutiliza si no cambió nada
+    private byte[] resultData;
+    private AudioMaker.Result resultAudio;
+    private String resultKey;
+    private android.media.MediaPlayer resultPlayer;
+    private android.graphics.drawable.AnimatedImageDrawable resultAnim;
+    // Vista del cuadro donde corta mientras se arrastra (se procesa solo el último pedido)
+    private volatile int scrubMs = -1;
+    private final java.util.concurrent.atomic.AtomicBoolean scrubRunning = new java.util.concurrent.atomic.AtomicBoolean();
     private LinearLayout timeBox;
     private Button saveBtn;
     private SoundPanel sound;
@@ -124,14 +134,14 @@ public class EditorActivity extends Activity {
 
         timeBox = new LinearLayout(this);
         timeBox.setOrientation(LinearLayout.VERTICAL);
-        startTv = Ui.text(this, "", 14, false);
-        startSb = new SeekBar(this);
-        lenTv = Ui.text(this, "", 14, false);
-        lenSb = new SeekBar(this);
-        timeBox.addView(startTv);
-        timeBox.addView(startSb);
-        timeBox.addView(lenTv);
-        timeBox.addView(lenSb);
+        trimTv = Ui.text(this, "", 14, true);
+        trim = new TrimBar(this);
+        TextView trimHint = Ui.text(this, "Arrastrá las manijas para elegir el tramo; arriba ves el cuadro exacto donde corta. "
+                + "Arrastrá el centro para mover el tramo entero.", 12, false);
+        trimHint.setAlpha(0.7f);
+        timeBox.addView(trimTv);
+        timeBox.addView(trim, Ui.wide(this, 6));
+        timeBox.addView(trimHint);
         timeBox.setVisibility(animated ? android.view.View.VISIBLE : android.view.View.GONE);
         col.addView(timeBox, Ui.wide(this, 4));
 
@@ -158,6 +168,10 @@ public class EditorActivity extends Activity {
 
         sound = new SoundPanel(this);
         col.addView(sound.view(), Ui.wide(this, 12));
+
+        resultBtn = Ui.button(this, "▶  Ver resultado (con movimiento y sonido)", v -> showOrReplayResult());
+        resultBtn.setEnabled(false);
+        col.addView(resultBtn);
 
         saveBtn = Ui.button(this, "💾  Guardar sticker", v -> save());
         col.addView(saveBtn);
@@ -193,6 +207,7 @@ public class EditorActivity extends Activity {
                 main.post(() -> {
                     status.setText("");
                     saveBtn.setEnabled(true);
+                    resultBtn.setEnabled(true);
                     requestPreview();
                 });
             }
@@ -239,33 +254,54 @@ public class EditorActivity extends Activity {
     }
 
     private void setupTime() {
-        int maxLenTenths = Math.max(5, Math.min(AnimatedBuilder.MAX_MS, durationMs) / 100);
-        lenSb.setMax(maxLenTenths - 5);
-        lenSb.setProgress(Math.min(maxLenTenths, 40) - 5); // 4 s por defecto
-        updateStartMax();
-        startSb.setOnSeekBarChangeListener(Ui.onSeek(this::updateLabels, this::requestPreview));
-        lenSb.setOnSeekBarChangeListener(Ui.onSeek(this::updateStartMax, null));
+        int end = Math.min(durationMs, 4000); // 4 s por defecto
+        trim.setup(durationMs, AnimatedBuilder.MAX_MS, 0, end);
+        trim.setListener((st, en, which, dragging) -> {
+            updateLabels();
+            invalidateResult();
+            // Mostrar el cuadro exacto del borde que se mueve
+            requestFrame(which == TrimBar.END ? Math.max(st, en - 40) : st);
+        });
+        updateLabels();
         status.setText("Duración del archivo: " + Ui.secs(durationMs));
         saveBtn.setEnabled(true);
+        resultBtn.setEnabled(true);
         requestPreview();
+        loadThumbs();
+    }
+
+    /** Miniaturas para la línea de tiempo (en el hilo de fondo, después del primer cuadro). */
+    private void loadThumbs() {
+        final int n = 10;
+        exec.submit(() -> {
+            Bitmap[] t = new Bitmap[n];
+            for (int i = 0; i < n; i++) {
+                if (isFinishing()) return;
+                try {
+                    Bitmap f = source.frameAt((int) ((i + 0.5) * durationMs / n));
+                    int h = Ui.dp(this, 56);
+                    int w = Math.max(1, Math.round((float) f.getWidth() * h / f.getHeight()));
+                    t[i] = Bitmap.createScaledBitmap(f, w, h, true);
+                    if (t[i] != f) f.recycle();
+                } catch (Exception ignored) {
+                }
+                final Bitmap[] partial = t.clone();
+                main.post(() -> trim.setThumbs(partial));
+            }
+        });
     }
 
     private int lenMs() {
-        return (lenSb.getProgress() + 5) * 100;
+        return trim.endMs() - trim.startMs();
     }
 
     private int startMs() {
-        return startSb.getProgress() * 100;
-    }
-
-    private void updateStartMax() {
-        startSb.setMax(Math.max(0, (durationMs - lenMs()) / 100));
-        updateLabels();
+        return trim.startMs();
     }
 
     private void updateLabels() {
-        startTv.setText("Empieza en: " + Ui.secs(startMs()));
-        lenTv.setText("Duración del sticker: " + Ui.secs(lenMs()) + " (máx. 10 s)");
+        trimTv.setText("Tramo: " + Ui.secs(trim.startMs()) + " – " + Ui.secs(trim.endMs())
+                + "  (" + Ui.secs(lenMs()) + ", máx. 10 s)");
     }
 
     private StickerRenderer.Options options() {
@@ -273,49 +309,111 @@ public class EditorActivity extends Activity {
         o.fill = fillRb.isChecked();
         o.text = textEt.getText().toString();
         o.textTop = topCb.isChecked();
+        optionsSnapshot = o;
         return o;
     }
 
     private void schedulePreview() {
+        invalidateResult();
         main.removeCallbacks(previewRunnable);
         main.postDelayed(previewRunnable, 350);
     }
 
     private void requestPreview() {
-        if (busy || (animated ? durationMs == 0 : false)) return;
-        final int token = ++previewToken;
-        final StickerRenderer.Options o = options();
-        final int start = animated ? startMs() : 0;
+        options(); // actualiza las opciones que usa el hilo de fondo
+        requestFrame(animated ? startMs() : 0);
+    }
+
+    /** Dibuja el cuadro en ms (con texto y encuadre). Si llegan muchos pedidos seguidos, solo procesa el último. */
+    private void requestFrame(int ms) {
+        if (busy || (animated && durationMs == 0)) return;
+        scrubMs = ms;
+        if (!scrubRunning.compareAndSet(false, true)) return;
         exec.submit(() -> {
             try {
-                Bitmap base = animated ? source.frameAt(start) : staticSource;
-                if (base == null) return;
-                Bitmap c = StickerRenderer.compose(base, o);
-                if (animated) base.recycle();
-                if (token == previewToken) main.post(() -> preview.setImageBitmap(c));
+                while (true) {
+                    int m = scrubMs;
+                    final StickerRenderer.Options o = optionsSnapshot;
+                    Bitmap base = animated ? source.frameAt(m) : staticSource;
+                    if (base != null && o != null) {
+                        Bitmap c = StickerRenderer.compose(base, o);
+                        if (animated) base.recycle();
+                        main.post(() -> {
+                            if (resultData == null) preview.setImageBitmap(c);
+                        });
+                    }
+                    if (scrubMs == m) break;
+                }
             } catch (Exception e) {
                 main.post(() -> status.setText("Error en la vista previa: " + e.getMessage()));
+            } finally {
+                scrubRunning.set(false);
             }
         });
     }
 
-    private void save() {
+    // Opciones de texto/encuadre leídas en el hilo principal para usarlas en el de fondo
+    private volatile StickerRenderer.Options optionsSnapshot;
+
+    // ---------- resultado ----------
+
+    /** Clave de todo lo que cambia el resultado; si cambia, hay que generarlo de nuevo. */
+    private String currentKey(StickerRenderer.Options o, SoundPanel.Spec snd) {
+        return (animated ? startMs() + "-" + lenMs() : "") + "|" + o.fill + "|" + o.text + "|" + o.textTop + "|"
+                + (snd == null ? "sin sonido" : snd.uri + "@" + snd.startMs + "+" + snd.lenMs);
+    }
+
+    private void invalidateResult() {
+        if (resultData == null) return;
+        resultData = null;
+        resultAudio = null;
+        resultKey = null;
+        stopResult();
+        resultBtn.setText("▶  Ver resultado (con movimiento y sonido)");
+        requestPreview();
+    }
+
+    private void stopResult() {
+        if (resultAnim != null) {
+            resultAnim.stop();
+            resultAnim = null;
+        }
+        if (resultPlayer != null) {
+            try {
+                resultPlayer.release();
+            } catch (RuntimeException ignored) {
+            }
+            resultPlayer = null;
+        }
+    }
+
+    private void showOrReplayResult() {
         if (busy) return;
-        busy = true;
-        saveBtn.setEnabled(false);
         final StickerRenderer.Options o = options();
-        final List<String> emojis = parseEmojis(emojiEt.getText().toString());
-        final int start = animated ? startMs() : 0;
-        final int len = animated ? lenMs() : 0;
         final SoundPanel.Spec snd;
         try {
             snd = sound.spec();
         } catch (java.io.IOException e) {
-            busy = false;
-            saveBtn.setEnabled(true);
             status.setText(e.getMessage());
             return;
         }
+        String key = currentKey(o, snd);
+        if (resultData != null && key.equals(resultKey)) {
+            playResult();
+            return;
+        }
+        generate(o, snd, key, false);
+    }
+
+    /** Genera el sticker (y el sonido). Con thenSave lo guarda; si no, lo muestra para revisarlo. */
+    private void generate(StickerRenderer.Options o, SoundPanel.Spec snd, String key, boolean thenSave) {
+        busy = true;
+        saveBtn.setEnabled(false);
+        resultBtn.setEnabled(false);
+        stopResult();
+        final List<String> emojis = parseEmojis(emojiEt.getText().toString());
+        final int start = animated ? startMs() : 0;
+        final int len = animated ? lenMs() : 0;
         status.setText("Generando…");
         exec.submit(() -> {
             try {
@@ -331,20 +429,109 @@ public class EditorActivity extends Activity {
                     main.post(() -> status.setText("Preparando el sonido…"));
                     audio = AudioMaker.make(this, snd.uri, snd.startMs, snd.lenMs, getCacheDir());
                 }
-                StickerStore.addSticker(this, pack.id, data, emojis, o.text.trim(),
-                        audio == null ? null : audio.data, audio == null ? null : audio.ext);
-                main.post(() -> {
-                    Ui.toast(this, "Sticker guardado (" + (data.length / 1000) + " KB)");
-                    finish();
-                });
+                if (thenSave) {
+                    StickerStore.addSticker(this, pack.id, data, emojis, o.text.trim(),
+                            audio == null ? null : audio.data, audio == null ? null : audio.ext);
+                    main.post(() -> {
+                        Ui.toast(this, "Sticker guardado (" + (data.length / 1000) + " KB)");
+                        finish();
+                    });
+                } else {
+                    final AudioMaker.Result a = audio;
+                    main.post(() -> {
+                        busy = false;
+                        saveBtn.setEnabled(true);
+                        resultBtn.setEnabled(true);
+                        resultData = data;
+                        resultAudio = a;
+                        resultKey = key;
+                        resultBtn.setText("🔁  Ver de nuevo");
+                        playResult();
+                    });
+                }
             } catch (Exception e) {
                 main.post(() -> {
                     busy = false;
                     saveBtn.setEnabled(true);
-                    status.setText("No se pudo guardar: " + e.getMessage());
+                    resultBtn.setEnabled(true);
+                    status.setText((thenSave ? "No se pudo guardar: " : "No se pudo generar: ") + e.getMessage());
                 });
             }
         });
+    }
+
+    /** Muestra el sticker final animado en el recuadro y reproduce su sonido desde el principio. */
+    private void playResult() {
+        stopResult();
+        try {
+            java.io.File f = new java.io.File(getCacheDir(), "resultado.webp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(resultData);
+            }
+            android.graphics.drawable.Drawable d = android.graphics.ImageDecoder.decodeDrawable(
+                    android.graphics.ImageDecoder.createSource(f));
+            preview.setImageDrawable(d);
+            if (d instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                resultAnim = (android.graphics.drawable.AnimatedImageDrawable) d;
+                resultAnim.start();
+            }
+            String info = PackChecker.checkWebp(f, animated, "Resultado").detail;
+            if (resultAudio != null) {
+                java.io.File sf = new java.io.File(getCacheDir(), "resultado" + resultAudio.ext);
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(sf)) {
+                    out.write(resultAudio.data);
+                }
+                resultPlayer = new android.media.MediaPlayer();
+                resultPlayer.setDataSource(sf.getAbsolutePath());
+                resultPlayer.prepare();
+                resultPlayer.start();
+                info += " · con sonido";
+            }
+            status.setText("Así va a quedar: " + info + ". Si te gusta, tocá Guardar.");
+        } catch (Exception e) {
+            status.setText("No se pudo mostrar el resultado: " + e.getMessage());
+        }
+    }
+
+    private void save() {
+        if (busy) return;
+        final StickerRenderer.Options o = options();
+        final SoundPanel.Spec snd;
+        try {
+            snd = sound.spec();
+        } catch (java.io.IOException e) {
+            status.setText(e.getMessage());
+            return;
+        }
+        String key = currentKey(o, snd);
+        if (resultData != null && key.equals(resultKey)) {
+            // Ya está generado y es lo que el usuario vio: guardarlo tal cual
+            busy = true;
+            saveBtn.setEnabled(false);
+            resultBtn.setEnabled(false);
+            final byte[] data = resultData;
+            final AudioMaker.Result a = resultAudio;
+            final List<String> emojis = parseEmojis(emojiEt.getText().toString());
+            exec.submit(() -> {
+                try {
+                    StickerStore.addSticker(this, pack.id, data, emojis, o.text.trim(),
+                            a == null ? null : a.data, a == null ? null : a.ext);
+                    main.post(() -> {
+                        Ui.toast(this, "Sticker guardado (" + (data.length / 1000) + " KB)");
+                        finish();
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        busy = false;
+                        saveBtn.setEnabled(true);
+                        resultBtn.setEnabled(true);
+                        status.setText("No se pudo guardar: " + e.getMessage());
+                    });
+                }
+            });
+            return;
+        }
+        generate(o, snd, key, true);
     }
 
     static List<String> parseEmojis(String s) {
@@ -378,6 +565,7 @@ public class EditorActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         if (sound != null) sound.release();
+        stopResult();
         main.removeCallbacksAndMessages(null);
         exec.submit(() -> {
             if (source != null) {
