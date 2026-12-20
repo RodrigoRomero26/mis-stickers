@@ -63,6 +63,8 @@ final class SoundPanel {
     private long recStart;
     private MediaPlayer player;
     private boolean testing;
+    private boolean userChose;   // el usuario tocó una opción de sonido a mano
+    private boolean autoChecking;
 
     SoundPanel(Activity activity) {
         a = activity;
@@ -85,7 +87,10 @@ final class SoundPanel {
         modes.addView(radio("Un archivo de audio", FILE));
         modes.addView(radio("Grabar mi voz", MIC));
         modes.check(NONE);
-        modes.setOnCheckedChangeListener((g, id) -> refresh());
+        modes.setOnCheckedChangeListener((g, id) -> {
+            if (!autoChecking) userChose = true;
+            refresh();
+        });
         root.addView(modes);
 
         fileBox = new LinearLayout(a);
@@ -138,7 +143,10 @@ final class SoundPanel {
             videoUri = uri;
             range = r;
             videoRb.setVisibility(has ? View.VISIBLE : View.GONE);
+            autoChecking = true;
+            if (has && !userChose) modes.check(VIDEO); // video con sonido: usar su audio por defecto
             if (!has && modes.getCheckedRadioButtonId() == VIDEO) modes.check(NONE);
+            autoChecking = false;
         });
     }
 

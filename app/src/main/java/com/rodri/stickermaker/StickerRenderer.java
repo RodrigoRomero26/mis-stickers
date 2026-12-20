@@ -55,6 +55,13 @@ public final class StickerRenderer {
         return out;
     }
 
+    /** Solo el texto, sobre fondo transparente (capa para la vista previa en vivo). */
+    public static Bitmap captionOverlay(Options o) {
+        Bitmap out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        if (o.text != null && !o.text.trim().isEmpty()) drawCaption(new Canvas(out), o.text.trim(), o.textTop);
+        return out;
+    }
+
     private static void drawCaption(Canvas c, String text, boolean top) {
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));

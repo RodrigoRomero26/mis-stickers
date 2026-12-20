@@ -60,6 +60,13 @@ public class EditorActivity extends Activity {
     private EditText textEt, emojiEt;
     private CheckBox topCb;
     private TrimBar trim;
+    // Reproducción en vivo del tramo (sin comprimir)
+    private android.view.TextureView live;
+    private ImageView overlay;
+    private LivePreview player;
+    private Button playBtn;
+    private int liveW, liveH;
+    private Runnable pendingLive; // reproducción esperando a que la superficie esté lista
     private TextView trimTv, status;
     private Button resultBtn;
     // Resultado ya generado (lo que se ve con "Ver resultado"); Guardar lo reutiliza si no cambió nada
@@ -107,13 +114,43 @@ public class EditorActivity extends Activity {
     private void buildUi() {
         LinearLayout col = Ui.column(this);
 
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.setBackground(Ui.rounded(this, 0xFFDDE3E0));
+        box.setClipToOutline(true);
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setBackground(Ui.rounded(this, 0xFFDDE3E0));
+        live = new android.view.TextureView(this);
+        live.setAlpha(0f); // siempre presente para que su superficie esté lista; se muestra con alpha
+        live.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int h) {
+                if (pendingLive != null) {
+                    Runnable r = pendingLive;
+                    pendingLive = null;
+                    r.run();
+                }
+            }
+            public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int h) {
+                LivePreview.applyTransform(live, liveW, liveH, fillRb.isChecked());
+            }
+            public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) {
+                player.stop();
+                return true;
+            }
+            public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
+        });
+        overlay = new ImageView(this);
+        overlay.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        overlay.setVisibility(android.view.View.GONE);
+        android.widget.FrameLayout.LayoutParams fill = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
+        box.addView(preview, fill);
+        box.addView(live, new android.widget.FrameLayout.LayoutParams(fill));
+        box.addView(overlay, new android.widget.FrameLayout.LayoutParams(fill));
+        player = new LivePreview(this, live);
         int side = Math.min(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 32), Ui.dp(this, 320));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(side, side);
         plp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        col.addView(preview, plp);
+        col.addView(box, plp);
 
         status = Ui.text(this, "", 14, false);
         col.addView(status);
@@ -142,6 +179,11 @@ public class EditorActivity extends Activity {
         timeBox.addView(trimTv);
         timeBox.addView(trim, Ui.wide(this, 6));
         timeBox.addView(trimHint);
+        playBtn = Ui.button(this, "▶  Reproducir tramo", v -> {
+            if (player.isPlaying()) stopLive();
+            else startLive();
+        });
+        timeBox.addView(playBtn);
         timeBox.setVisibility(animated ? android.view.View.VISIBLE : android.view.View.GONE);
         col.addView(timeBox, Ui.wide(this, 4));
 
@@ -259,8 +301,13 @@ public class EditorActivity extends Activity {
         trim.setListener((st, en, which, dragging) -> {
             updateLabels();
             invalidateResult();
-            // Mostrar el cuadro exacto del borde que se mueve
-            requestFrame(which == TrimBar.END ? Math.max(st, en - 40) : st);
+            if (dragging) {
+                // Mientras se arrastra: frenar y mostrar el cuadro exacto del borde que se mueve
+                if (player.isPlaying()) stopLive();
+                requestFrame(which == TrimBar.END ? Math.max(st, en - 40) : st);
+            } else {
+                startLive(); // al soltar: reproducir el tramo al instante
+            }
         });
         updateLabels();
         status.setText("Duración del archivo: " + Ui.secs(durationMs));
@@ -268,6 +315,10 @@ public class EditorActivity extends Activity {
         resultBtn.setEnabled(true);
         requestPreview();
         loadThumbs();
+        // Arrancar la reproducción en vivo apenas carga (después de que el panel detecte el sonido del video)
+        main.postDelayed(() -> {
+            if (!busy && !player.isPlaying() && resultData == null) startLive();
+        }, 700);
     }
 
     /** Miniaturas para la línea de tiempo (en el hilo de fondo, después del primer cuadro). */
@@ -315,6 +366,7 @@ public class EditorActivity extends Activity {
 
     private void schedulePreview() {
         invalidateResult();
+        if (player != null && player.isPlaying()) updateOverlay();
         main.removeCallbacks(previewRunnable);
         main.postDelayed(previewRunnable, 350);
     }
@@ -354,6 +406,72 @@ public class EditorActivity extends Activity {
 
     // Opciones de texto/encuadre leídas en el hilo principal para usarlas en el de fondo
     private volatile StickerRenderer.Options optionsSnapshot;
+
+    // ---------- reproducción en vivo ----------
+
+    private void startLive() {
+        if (!animated || busy || source == null || durationMs == 0) return;
+        stopResult();
+        final int st = trim.startMs(), en = trim.endMs();
+        SoundPanel.Spec spec;
+        try {
+            spec = sound.spec();
+        } catch (java.io.IOException e) {
+            spec = null; // sonido incompleto (por ejemplo, sin archivo elegido): mudo
+        }
+        final SoundPanel.Spec snd = spec;
+        playBtn.setText("⏹  Detener");
+        new Thread(() -> {
+            short[] pcm = null;
+            if (snd != null) {
+                try {
+                    pcm = AudioMaker.previewPcm(this, snd.uri, snd.startMs, snd.lenMs);
+                } catch (Exception ignored) {
+                }
+            }
+            final short[] audio = pcm;
+            main.post(() -> {
+                if (isFinishing() || busy) return;
+                Runnable go = () -> {
+                showLive(true);
+                updateOverlay();
+                player.play(uri, st, en, audio, new LivePreview.Callback() {
+                    public void onVideoSize(int w, int h) {
+                        liveW = w;
+                        liveH = h;
+                        updateOverlay();
+                    }
+
+                    public void onError(String msg) {
+                        stopLive();
+                        status.setText("No se pudo reproducir: " + msg);
+                    }
+                });
+                };
+                if (live.isAvailable()) go.run();
+                else pendingLive = go;
+            });
+        }).start();
+    }
+
+    private void stopLive() {
+        player.stop();
+        playBtn.setText("▶  Reproducir tramo");
+        showLive(false);
+    }
+
+    private void showLive(boolean on) {
+        live.setAlpha(on ? 1f : 0f);
+        overlay.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        preview.setVisibility(on ? android.view.View.INVISIBLE : android.view.View.VISIBLE);
+    }
+
+    /** Texto y encuadre sobre el video en vivo (se actualiza al instante al cambiarlos). */
+    private void updateOverlay() {
+        StickerRenderer.Options o = options();
+        overlay.setImageBitmap(StickerRenderer.captionOverlay(o));
+        LivePreview.applyTransform(live, liveW, liveH, o.fill);
+    }
 
     // ---------- resultado ----------
 
@@ -407,6 +525,7 @@ public class EditorActivity extends Activity {
 
     /** Genera el sticker (y el sonido). Con thenSave lo guarda; si no, lo muestra para revisarlo. */
     private void generate(StickerRenderer.Options o, SoundPanel.Spec snd, String key, boolean thenSave) {
+        if (player.isPlaying()) stopLive();
         busy = true;
         saveBtn.setEnabled(false);
         resultBtn.setEnabled(false);
@@ -462,6 +581,7 @@ public class EditorActivity extends Activity {
 
     /** Muestra el sticker final animado en el recuadro y reproduce su sonido desde el principio. */
     private void playResult() {
+        if (player.isPlaying()) stopLive();
         stopResult();
         try {
             java.io.File f = new java.io.File(getCacheDir(), "resultado.webp");
@@ -550,6 +670,13 @@ public class EditorActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (player != null && player.isPlaying()) stopLive();
+        stopResult();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         sound.onActivityResult(requestCode, resultCode, data);
@@ -566,6 +693,7 @@ public class EditorActivity extends Activity {
         super.onDestroy();
         if (sound != null) sound.release();
         stopResult();
+        if (player != null) player.stop();
         main.removeCallbacksAndMessages(null);
         exec.submit(() -> {
             if (source != null) {

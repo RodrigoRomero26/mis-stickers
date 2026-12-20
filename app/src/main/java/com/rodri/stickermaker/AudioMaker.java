@@ -98,6 +98,16 @@ final class AudioMaker {
         return new Result(m4a, ".m4a");
     }
 
+    /** Sonido para la vista previa en vivo: mismo tramo y nivelado, pero sin comprimir (rápido). */
+    static short[] previewPcm(Context c, Uri uri, int startMs, int lenMs) throws IOException {
+        lenMs = Math.max(300, Math.min(MAX_MS, lenMs));
+        short[] pcm = decodeMono48k(c, uri, startMs, lenMs);
+        if (pcm.length == 0) return null;
+        normalize(pcm);
+        fade(pcm);
+        return pcm;
+    }
+
     // ---------- decodificación a PCM mono 48 kHz ----------
 
     private interface Feeder {
