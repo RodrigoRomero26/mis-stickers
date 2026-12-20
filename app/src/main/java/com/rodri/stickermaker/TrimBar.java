@@ -122,7 +122,7 @@ final class TrimBar extends View {
         // Marco de la selección
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Ui.dp(getContext(), 3));
-        paint.setColor(0xFF25D366);
+        paint.setColor(Ui.GREEN);
         c.drawRect(xs, top, xe, bottom, paint);
         // Manijas
         paint.setStyle(Paint.Style.FILL);

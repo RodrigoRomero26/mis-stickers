@@ -68,15 +68,11 @@ final class SoundPanel {
 
     SoundPanel(Activity activity) {
         a = activity;
-        root = new LinearLayout(a);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(a, 12);
-        root.setPadding(pad, pad / 2, pad, pad);
-        root.setBackground(Ui.rounded(a, 0xFFEFF3F1));
-
-        root.addView(Ui.text(a, "🔊 Sonido (opcional)", 16, true));
-        info = Ui.text(a, "Suena cuando tocan el sticker. Necesita WhatsApp 2.26.48.10 o superior.", 12, false);
-        info.setAlpha(0.7f);
+        root = Ui.card(a);
+        root.addView(Ui.section(a, "Sonido"));
+        info = Ui.text(a, "", 12, false);
+        info.setTextColor(Ui.MUTED);
+        info.setVisibility(View.GONE);
         root.addView(info);
 
         modes = new RadioGroup(a);
@@ -84,8 +80,8 @@ final class SoundPanel {
         videoRb = radio("Audio del video", VIDEO);
         videoRb.setVisibility(View.GONE);
         modes.addView(videoRb);
-        modes.addView(radio("Un archivo de audio", FILE));
-        modes.addView(radio("Grabar mi voz", MIC));
+        modes.addView(radio("Archivo de audio", FILE));
+        modes.addView(radio("Grabar voz", MIC));
         modes.check(NONE);
         modes.setOnCheckedChangeListener((g, id) -> {
             if (!autoChecking) userChose = true;
@@ -95,7 +91,7 @@ final class SoundPanel {
 
         fileBox = new LinearLayout(a);
         fileBox.setOrientation(LinearLayout.VERTICAL);
-        fileBox.addView(Ui.button(a, "🎵  Elegir audio", v -> pickAudio()));
+        fileBox.addView(Ui.button(a, "Elegir audio", v -> pickAudio()));
         fileTv = Ui.text(a, "Ningún audio elegido", 13, false);
         fileStartTv = Ui.text(a, "", 13, false);
         fileStartSb = new SeekBar(a);
@@ -114,13 +110,13 @@ final class SoundPanel {
 
         micBox = new LinearLayout(a);
         micBox.setOrientation(LinearLayout.VERTICAL);
-        micBtn = Ui.button(a, "⏺  Grabar (máx. 10 s)", v -> toggleRecording());
+        micBtn = Ui.button(a, "●  Grabar", v -> toggleRecording());
         micTv = Ui.text(a, "", 13, false);
         micBox.addView(micBtn);
         micBox.addView(micTv);
         root.addView(micBox);
 
-        testBtn = Ui.button(a, "▶  Probar sonido", v -> test());
+        testBtn = Ui.button(a, "▶  Escuchar", v -> test());
         root.addView(testBtn);
         refresh();
     }
@@ -159,7 +155,7 @@ final class SoundPanel {
         micBox.setVisibility(mode() == MIC ? View.VISIBLE : View.GONE);
         testBtn.setVisibility(mode() == NONE ? View.GONE : View.VISIBLE);
         updateFileLabels();
-        if (mode() == MIC && recFile == null) micTv.setText("Tocá Grabar y hablá cerca del micrófono.");
+        if (mode() == MIC && recFile == null) micTv.setText("");
     }
 
     // ---------- archivo ----------
@@ -203,7 +199,7 @@ final class SoundPanel {
             fileStartSb.setMax(Math.max(0, (audioDurMs - fileLenMs()) / 100));
         }
         fileStartTv.setText("Empieza en: " + Ui.secs(fileStartSb.getProgress() * 100));
-        fileLenTv.setText("Duración: " + Ui.secs(fileLenMs()) + " (máx. 9,8 s)");
+        fileLenTv.setText("Duración: " + Ui.secs(fileLenMs()));
     }
 
     // ---------- micrófono ----------
@@ -249,7 +245,7 @@ final class SoundPanel {
             recorder = r;
             recFile = f;
             recStart = System.currentTimeMillis();
-            micBtn.setText("⏹  Detener");
+            micBtn.setText("■  Detener");
             micTv.setText("Grabando…");
             tick();
         } catch (IOException | RuntimeException e) {
@@ -269,14 +265,14 @@ final class SoundPanel {
         try {
             recorder.stop();
             recMs = (int) Math.min(AudioMaker.MAX_MS, System.currentTimeMillis() - recStart);
-            micTv.setText("Grabación de " + Ui.secs(recMs) + ". Tocá Grabar para repetirla.");
+            micTv.setText("Grabación de " + Ui.secs(recMs));
         } catch (RuntimeException e) {
             recFile = null;
             micTv.setText("La grabación fue muy corta. Probá de nuevo.");
         }
         recorder.release();
         recorder = null;
-        micBtn.setText("⏺  Grabar (máx. 10 s)");
+        micBtn.setText("●  Grabar");
     }
 
     // ---------- armado ----------
@@ -332,7 +328,7 @@ final class SoundPanel {
             } catch (Exception e) {
                 main.post(() -> {
                     testing = false;
-                    testBtn.setText("▶  Probar sonido");
+                    testBtn.setText("▶  Escuchar");
                     Ui.toast(a, "No se pudo preparar el sonido: " + e.getMessage());
                 });
             }
@@ -347,14 +343,14 @@ final class SoundPanel {
             player.setOnCompletionListener(mp -> stopPlayer());
             player.prepare();
             player.start();
-            info.setText("Sonido listo: " + (r.data.length / 1000) + " KB en formato " + r.ext.substring(1).toUpperCase(java.util.Locale.ROOT)
-                    + ". Necesita WhatsApp 2.26.48.10 o superior.");
+            info.setText((r.data.length / 1000) + " KB · " + r.ext.substring(1).toUpperCase(java.util.Locale.ROOT));
+            info.setVisibility(View.VISIBLE);
         } catch (IOException | RuntimeException e) {
             Ui.toast(a, "No se pudo reproducir: " + e.getMessage());
             stopPlayer();
         }
         testing = false;
-        testBtn.setText("▶  Probar sonido");
+        testBtn.setText("▶  Escuchar");
     }
 
     private void stopPlayer() {

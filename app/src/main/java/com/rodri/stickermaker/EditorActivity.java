@@ -115,7 +115,7 @@ public class EditorActivity extends Activity {
         LinearLayout col = Ui.column(this);
 
         android.widget.FrameLayout box = new android.widget.FrameLayout(this);
-        box.setBackground(Ui.rounded(this, 0xFFDDE3E0));
+        box.setBackground(Ui.rounded(this, 0xFFE3E9E6));
         box.setClipToOutline(true);
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -152,40 +152,42 @@ public class EditorActivity extends Activity {
         plp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         col.addView(box, plp);
 
-        status = Ui.text(this, "", 14, false);
+        status = Ui.text(this, "", 13, false);
+        status.setTextColor(Ui.MUTED);
+        status.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         col.addView(status);
 
-        RadioGroup rg = new RadioGroup(this);
-        rg.setOrientation(RadioGroup.HORIZONTAL);
-        RadioButton fitRb = new RadioButton(this);
-        fitRb.setText("Ajustar entero");
-        fitRb.setId(1);
-        fillRb = new RadioButton(this);
-        fillRb.setText("Recortar al cuadrado");
-        fillRb.setId(2);
-        rg.addView(fitRb);
-        rg.addView(fillRb);
-        rg.check(1);
-        rg.setOnCheckedChangeListener((g, id) -> schedulePreview());
-        col.addView(rg, Ui.wide(this, 8));
-
-        timeBox = new LinearLayout(this);
-        timeBox.setOrientation(LinearLayout.VERTICAL);
-        trimTv = Ui.text(this, "", 14, true);
-        trim = new TrimBar(this);
-        TextView trimHint = Ui.text(this, "Arrastrá las manijas para elegir el tramo; arriba ves el cuadro exacto donde corta. "
-                + "Arrastrá el centro para mover el tramo entero.", 12, false);
-        trimHint.setAlpha(0.7f);
+        // Tramo (solo animados)
+        timeBox = Ui.card(this);
+        timeBox.addView(Ui.section(this, "Tramo"));
+        trimTv = Ui.text(this, "", 14, false);
         timeBox.addView(trimTv);
-        timeBox.addView(trim, Ui.wide(this, 6));
-        timeBox.addView(trimHint);
-        playBtn = Ui.button(this, "▶  Reproducir tramo", v -> {
+        trim = new TrimBar(this);
+        timeBox.addView(trim, Ui.wide(this, 8));
+        playBtn = Ui.button(this, "▶  Reproducir", v -> {
             if (player.isPlaying()) stopLive();
             else startLive();
         });
         timeBox.addView(playBtn);
         timeBox.setVisibility(animated ? android.view.View.VISIBLE : android.view.View.GONE);
-        col.addView(timeBox, Ui.wide(this, 4));
+        col.addView(timeBox);
+
+        // Encuadre y texto
+        LinearLayout look = Ui.card(this);
+        look.addView(Ui.section(this, "Encuadre y texto"));
+        RadioGroup rg = new RadioGroup(this);
+        rg.setOrientation(RadioGroup.HORIZONTAL);
+        RadioButton fitRb = new RadioButton(this);
+        fitRb.setText("Entero");
+        fitRb.setId(1);
+        fillRb = new RadioButton(this);
+        fillRb.setText("Recortado");
+        fillRb.setId(2);
+        rg.addView(fitRb, new RadioGroup.LayoutParams(0, RadioGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rg.addView(fillRb, new RadioGroup.LayoutParams(0, RadioGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rg.check(1);
+        rg.setOnCheckedChangeListener((g, id) -> schedulePreview());
+        look.addView(rg, Ui.wide(this, 6));
 
         textEt = new EditText(this);
         textEt.setHint("Texto (opcional)");
@@ -196,29 +198,37 @@ public class EditorActivity extends Activity {
                 schedulePreview();
             }
         });
-        col.addView(textEt, Ui.wide(this, 8));
+        look.addView(textEt, Ui.wide(this, 4));
 
         topCb = new CheckBox(this);
         topCb.setText("Texto arriba");
         topCb.setOnCheckedChangeListener((b, c) -> schedulePreview());
-        col.addView(topCb);
+        look.addView(topCb);
 
         emojiEt = new EditText(this);
-        emojiEt.setHint("Emoji(s) para buscarlo en WhatsApp, ej: 😂🔥");
+        emojiEt.setHint("Emoji");
         emojiEt.setText("😀");
-        col.addView(emojiEt, Ui.wide(this, 8));
+        look.addView(emojiEt, Ui.wide(this, 4));
+        col.addView(look);
 
         sound = new SoundPanel(this);
-        col.addView(sound.view(), Ui.wide(this, 12));
+        col.addView(sound.view());
 
-        resultBtn = Ui.button(this, "▶  Ver resultado (con movimiento y sonido)", v -> showOrReplayResult());
+        // Acciones fijas abajo
+        resultBtn = Ui.button(this, "Ver resultado", v -> showOrReplayResult());
         resultBtn.setEnabled(false);
-        col.addView(resultBtn);
+        saveBtn = Ui.primary(this, "Guardar", v -> save());
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 16);
+        bottom.setPadding(pad, 0, pad, Ui.dp(this, 12));
+        bottom.addView(Ui.row(this, resultBtn, saveBtn));
 
-        saveBtn = Ui.button(this, "💾  Guardar sticker", v -> save());
-        col.addView(saveBtn);
-
-        setContentView(Ui.scroll(this, col));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(Ui.scroll(this, col), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(bottom);
+        setContentView(root);
     }
 
     private void load() {
@@ -310,7 +320,7 @@ public class EditorActivity extends Activity {
             }
         });
         updateLabels();
-        status.setText("Duración del archivo: " + Ui.secs(durationMs));
+        status.setText("");
         saveBtn.setEnabled(true);
         resultBtn.setEnabled(true);
         requestPreview();
@@ -351,8 +361,7 @@ public class EditorActivity extends Activity {
     }
 
     private void updateLabels() {
-        trimTv.setText("Tramo: " + Ui.secs(trim.startMs()) + " – " + Ui.secs(trim.endMs())
-                + "  (" + Ui.secs(lenMs()) + ", máx. 10 s)");
+        trimTv.setText(Ui.secs(trim.startMs()) + " – " + Ui.secs(trim.endMs()) + "  ·  " + Ui.secs(lenMs()));
     }
 
     private StickerRenderer.Options options() {
@@ -420,7 +429,7 @@ public class EditorActivity extends Activity {
             spec = null; // sonido incompleto (por ejemplo, sin archivo elegido): mudo
         }
         final SoundPanel.Spec snd = spec;
-        playBtn.setText("⏹  Detener");
+        playBtn.setText("■  Detener");
         new Thread(() -> {
             short[] pcm = null;
             if (snd != null) {
@@ -456,7 +465,7 @@ public class EditorActivity extends Activity {
 
     private void stopLive() {
         player.stop();
-        playBtn.setText("▶  Reproducir tramo");
+        playBtn.setText("▶  Reproducir");
         showLive(false);
     }
 
@@ -487,7 +496,7 @@ public class EditorActivity extends Activity {
         resultAudio = null;
         resultKey = null;
         stopResult();
-        resultBtn.setText("▶  Ver resultado (con movimiento y sonido)");
+        resultBtn.setText("Ver resultado");
         requestPreview();
     }
 
@@ -564,7 +573,7 @@ public class EditorActivity extends Activity {
                         resultData = data;
                         resultAudio = a;
                         resultKey = key;
-                        resultBtn.setText("🔁  Ver de nuevo");
+                        resultBtn.setText("Ver de nuevo");
                         playResult();
                     });
                 }
@@ -607,7 +616,7 @@ public class EditorActivity extends Activity {
                 resultPlayer.start();
                 info += " · con sonido";
             }
-            status.setText("Así va a quedar: " + info + ". Si te gusta, tocá Guardar.");
+            status.setText(info);
         } catch (Exception e) {
             status.setText("No se pudo mostrar el resultado: " + e.getMessage());
         }

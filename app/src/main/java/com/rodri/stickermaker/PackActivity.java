@@ -32,25 +32,29 @@ public class PackActivity extends Activity {
         super.onCreate(savedInstanceState);
         packId = getIntent().getStringExtra(EXTRA_ID);
         LinearLayout col = Ui.column(this);
-        info = Ui.text(this, "", 15, false);
+        info = Ui.text(this, "", 14, false);
+        info.setTextColor(Ui.MUTED);
+        ((LinearLayout.LayoutParams) info.getLayoutParams()).topMargin = 0;
         col.addView(info);
-        col.addView(Ui.button(this, "➕  Agregar sticker", v -> pick()));
-        col.addView(Ui.button(this, "🔗  Desde un link de X/Twitter", v -> askXLink()));
-        col.addView(Ui.button(this, "📲  Agregar a WhatsApp", v -> addToWhatsApp()));
-        LinearLayout tools = new LinearLayout(this);
-        android.widget.Button checkBtn = Ui.button(this, "🔎 Revisar pack", v -> checkPack());
-        android.widget.Button exportBtn = Ui.button(this, "📦 Exportar", v -> exportPack());
-        tools.addView(checkBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        tools.addView(exportBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        col.addView(tools, Ui.wide(this, 0));
+        col.addView(Ui.row(this,
+                Ui.button(this, "＋  Agregar", v -> pick()),
+                Ui.button(this, "Desde X", v -> askXLink())));
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        col.addView(grid, Ui.wide(this, 12));
-        TextView hint = Ui.text(this, "Tocá un sticker con 🔊 para escucharlo. Mantené apretado un sticker para borrarlo. "
-                + "Si agregás o borrás stickers, volvé a tocar \"Agregar a WhatsApp\" para actualizarlo.", 13, false);
-        hint.setAlpha(0.7f);
-        col.addView(hint);
-        setContentView(Ui.scroll(this, col));
+        col.addView(grid, Ui.wide(this, 8));
+
+        // Botón principal fijo abajo
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 16);
+        bottom.setPadding(pad, 0, pad, Ui.dp(this, 12));
+        bottom.addView(Ui.primary(this, "Agregar a WhatsApp", v -> addToWhatsApp()));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(Ui.scroll(this, col), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(bottom);
+        setContentView(root);
     }
 
     @Override
@@ -66,21 +70,22 @@ public class PackActivity extends Activity {
     }
 
     private void render() {
-        info.setText((pack.animated ? "Pack animado" : "Pack estático") + " · "
-                + pack.stickers.size() + "/" + StickerStore.MAX_STICKERS + " stickers");
+        info.setText((pack.animated ? "Animado" : "Estático") + " · "
+                + pack.stickers.size() + " de " + StickerStore.MAX_STICKERS + " stickers");
         grid.removeAllViews();
         LinearLayout row = null;
-        int size = Ui.dp(this, 104);
+        int size = Ui.dp(this, 108);
         for (int i = 0; i < pack.stickers.size(); i++) {
             if (i % 3 == 0) {
                 row = new LinearLayout(this);
-                grid.addView(row, Ui.wide(this, 6));
+                grid.addView(row, Ui.wide(this, 10));
             }
             StickerStore.Sticker s = pack.stickers.get(i);
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setBackground(Ui.rounded(this, 0xFFEFF3F1));
-            int pad = Ui.dp(this, 6);
+            iv.setBackground(Ui.rounded(this, Ui.CARD));
+            iv.setElevation(Ui.dp(this, 1));
+            int pad = Ui.dp(this, 8);
             iv.setPadding(pad, pad, pad, pad);
             try {
                 Drawable d = ImageDecoder.decodeDrawable(
@@ -150,8 +155,7 @@ public class PackActivity extends Activity {
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(et, Ui.wide(this, 0));
         new AlertDialog.Builder(this)
-                .setTitle("Pegá el link del post")
-                .setMessage(pack.animated ? "Sirve con GIFs y videos de posts públicos." : "Sirve con fotos (o un cuadro de un GIF/video) de posts públicos.")
+                .setTitle("Link del post de X")
                 .setView(box)
                 .setPositiveButton("Importar", (d, w) -> importFromX(et.getText().toString()))
                 .setNegativeButton("Cancelar", null)
@@ -217,68 +221,6 @@ public class PackActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopSound();
-    }
-
-    /** Revisa el pack con las reglas de WhatsApp y muestra qué falla. */
-    private void checkPack() {
-        int repaired = 0;
-        try {
-            repaired = StickerStore.repairSounds(this, packId);
-            if (repaired > 0) pack = StickerStore.load(this, packId);
-        } catch (IOException ignored) {
-        }
-        java.util.List<String[]> list = new java.util.ArrayList<>();
-        for (StickerStore.Sticker s : pack.stickers) list.add(new String[]{s.file, s.hasSound() ? s.sound : null});
-        java.util.List<PackChecker.Item> items = PackChecker.check(StickerStore.dir(this, packId), list, pack.animated, StickerStore.TRAY_FILE);
-        StringBuilder sb = new StringBuilder();
-        if (repaired > 0) sb.append("🔧 Reparé ").append(repaired).append(repaired == 1 ? " sonido" : " sonidos").append(" armados por la versión anterior.\n\n");
-        int bad = 0;
-        for (PackChecker.Item i : items) {
-            if (!i.ok) bad++;
-            sb.append(i.ok ? "✅ " : "❌ ").append(i.file).append(": ").append(i.detail).append("\n");
-        }
-        int wa = 0;
-        try {
-            String v = getPackageManager().getPackageInfo("com.whatsapp", 0).versionName;
-            sb.append("\nWhatsApp ").append(v);
-            wa = 1;
-        } catch (PackageManager.NameNotFoundException ignored) {
-        }
-        if (wa == 0) sb.append("\nWhatsApp no está instalado");
-        new AlertDialog.Builder(this)
-                .setTitle(bad == 0 ? "Todo en regla" : bad + (bad == 1 ? " problema" : " problemas"))
-                .setMessage(sb.toString().trim())
-                .setPositiveButton("OK", null)
-                .show();
-    }
-
-    /** Guarda todos los archivos del pack en un .zip en Descargas (para revisarlo afuera). */
-    private void exportPack() {
-        new Thread(() -> {
-            try {
-                File dir = StickerStore.dir(this, packId);
-                android.content.ContentValues cv = new android.content.ContentValues();
-                String name = "pack_" + packId + "_" + System.currentTimeMillis() + ".zip";
-                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
-                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/zip");
-                Uri dst = getContentResolver().insert(
-                        android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
-                if (dst == null) throw new IOException("No se pudo crear el archivo");
-                try (java.io.OutputStream os = getContentResolver().openOutputStream(dst);
-                     java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(os)) {
-                    File[] files = dir.listFiles();
-                    if (files != null) for (File f : files) {
-                        if (f.getName().endsWith(".tmp")) continue;
-                        zip.putNextEntry(new java.util.zip.ZipEntry(f.getName()));
-                        zip.write(java.nio.file.Files.readAllBytes(f.toPath()));
-                        zip.closeEntry();
-                    }
-                }
-                runOnUiThread(() -> Ui.toast(this, "Guardado en Descargas como " + name));
-            } catch (IOException | RuntimeException e) {
-                runOnUiThread(() -> Ui.toast(this, "No se pudo exportar: " + e.getMessage()));
-            }
-        }).start();
     }
 
     private void pick() {
